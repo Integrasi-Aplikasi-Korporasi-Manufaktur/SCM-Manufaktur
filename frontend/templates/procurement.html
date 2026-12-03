@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Pengadaan{% endblock %}
+{% block content %}
+<h1 class="h5 mb-3">Purchase order</h1>
+<div class="card mb-4">
+  {% if pos %}
+  <table class="table table-hover mb-0 align-middle">
+    <thead><tr><th>PO</th><th>Dari PR</th><th>Supplier</th><th class="num">Total</th><th>Status</th><th>Tagihan</th></tr></thead>
+    <tbody>
+    {% for po in pos %}
+      <tr>
+        <td><a href="{{ url_for('web.purchase_order', po_no=po.po_no) }}">{{ po.po_no }}</a></td>
+        <td>{{ po.pr_no }}</td>
+        <td>{{ po.supplier }}</td>
+        <td class="num">{{ m.rupiah(po.total) }}</td>
+        <td>{{ m.status(po.status) }}</td>
+        <td>{{ m.status(po.bill_status) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="card-body text-secondary">Belum ada PO. PO dibuat dari purchase request.</div>
+  {% endif %}
+</div>
+
+<h2 class="h5 mb-3">Purchase request</h2>
+<div class="card">
+  {% if prs %}
+  <table class="table table-hover mb-0 align-middle">
+    <thead><tr><th>PR</th><th>Pesanan</th><th>Petugas pengadaan</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for pr in prs %}
+      <tr>
+        <td><a href="{{ url_for('web.purchase_request', pr_no=pr.pr_no) }}">{{ pr.pr_no }}</a></td>
+        <td>{{ pr.order_id or '–' }}</td>
+        <td>{{ pr.assigned_officer_id or '–' }}</td>
+        <td>{{ m.status(pr.status) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="card-body text-secondary">Belum ada PR. Buat PR dari pesanan berstatus MATERIAL_SHORTAGE di dashboard.</div>
+  {% endif %}
+</div>
+{% endblock %}

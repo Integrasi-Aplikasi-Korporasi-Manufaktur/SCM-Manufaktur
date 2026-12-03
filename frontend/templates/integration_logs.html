@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Log integrasi{% endblock %}
+{% block content %}
+<h1 class="h5 mb-3">Log integrasi <span class="text-secondary fw-normal">100 terakhir</span></h1>
+<div class="card">
+  {% if logs %}
+  <table class="table table-sm mb-0 align-middle">
+    <thead><tr><th>Waktu</th><th>Arah</th><th>Modul</th><th>Request</th><th class="num">Status</th></tr></thead>
+    <tbody>
+    {% for l in logs %}
+      {% set failed = l.status_code is none or l.status_code >= 400 %}
+      <tr class="{{ 'table-warning' if failed }}">
+        <td class="text-secondary text-nowrap">{{ l.created_at }}</td>
+        <td>{{ 'Masuk' if l.direction == 'IN' else 'Keluar' }}</td>
+        <td>{{ l.partner }}</td>
+        <td><code>{{ l.method }} {{ l.endpoint }}</code></td>
+        <td class="num">{{ l.status_code if l.status_code is not none else 'gagal terhubung' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="card-body text-secondary">Belum ada pertukaran data dengan modul lain.</div>
+  {% endif %}
+</div>
+{% endblock %}

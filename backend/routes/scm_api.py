@@ -1,0 +1,197 @@
+"""Endpoint yang DISEDIAKAN SCM untuk modul lain.
+
+/v1/scm/...          dipanggil CRM (dibaca app/services/scm_client.py di repo CRM-Manufaktur)
+/api/v1/external/... dipanggil Keuangan untuk callback (path ditetapkan di proposal-divisi/API-CONTRACT.md)
+"""
+import hmac
+import os
+import uuid
+from datetime import date
+
+import pymysql
+from flask import Blueprint, g, jsonify, request
+
+from backend import procurement
+from backend.db import fetch_all, fetch_one, log_integration, transaction
+from backend.procurement import allocate, lock_needs
+
+bp = Blueprint("scm_api", __name__, url_prefix="/v1/scm")
+external = Blueprint("external_api", __name__, url_prefix="/api/v1/external")
+
+
+def error(status, code, message):
+    return jsonify({"error": {"code": code, "message": message, "request_id": g.get("request_id")}}), status
+
+
+def _partner_for(token):
+    # API_TOKENS="CRM:kunci-crm,FINANCE:kunci-keuangan" -> token menentukan siapa pemanggilnya
+    for pair in os.getenv("API_TOKENS", "").split(","):
+        partner, _, expected = pair.strip().partition(":")
+        if expected and hmac.compare_digest(token, expected):
+            return partner
+    return None
+
+
+def authenticate():
+    g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    token = (request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+             or request.headers.get("X-API-Key", "").strip())  # CRM bisa memakai salah satunya
+    g.partner = _partner_for(token) if token else None
+    if g.partner is None:
+        return error(401, "UNAUTHORIZED", "Bearer token / X-API-Key tidak valid")
+
+
+def log_inbound(resp):
+    resp.headers["X-Request-ID"] = g.request_id
+    if request.endpoint != "scm_api.integration_logs":  # melihat log tidak perlu dicatat
+        log_integration(g.request_id, "IN", g.get("partner") or "UNKNOWN", request.method,
+                        request.full_path.rstrip("?"), request.get_data(as_text=True) or None,
+                        resp.status_code)
+    return resp
+
+
+for _bp in (bp, external):
+    _bp.before_request(authenticate)
+    _bp.after_request(log_inbound)
+
+
+# ---------- Katalog produk (CRM membaca) ----------
+
+PRODUCT_COLS = "id AS product_id, name, category, price, finished_stock"
+
+
+@bp.get("/products")
+def list_products():
+    return jsonify({"data": fetch_all(f"SELECT {PRODUCT_COLS} FROM products WHERE is_active ORDER BY id")})
+
+
+@bp.get("/products/<product_id>")
+def get_product(product_id):
+    row = fetch_one(f"SELECT {PRODUCT_COLS} FROM products WHERE id = %s AND is_active", (product_id,))
+    return jsonify(row) if row else error(404, "NOT_FOUND", f"Produk {product_id} tidak ditemukan")
+
+
+# ---------- Pesanan produksi dari CRM ----------
+
+# production_request_id = order_id: CRM menyimpan nilai ini lalu memanggil GET /production-requests/{id}
+PR_COLS = ("order_id AS production_request_id, order_id, product_id, quantity, requested_date, status,"
+           " shipped_qty, shipped_at, shipment_no")
+
+
+@bp.post("/production-requests")
+def create_production_request():
+    body = request.get_json(silent=True) or {}
+    order_id, product_id, quantity = body.get("order_id"), body.get("product_id"), body.get("quantity")
+    items = body.get("items")
+    if product_id is None and isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict):
+        product_id, quantity = items[0].get("product_id"), items[0].get("quantity")
+    if not isinstance(order_id, str) or not 0 < len(order_id) <= 30:
+        return error(422, "VALIDATION_ERROR", "order_id wajib (string, maks 30 karakter)")
+    if product_id is None and isinstance(items, list) and len(items) > 1:
+        # shortcut: satu produk per permintaan (item terbuka CRM+SCM di API-ENDPOINT-MATRIX); upgrade ke
+        # tabel production_request_items kalau CRM memang mengirim pesanan multi-produk saat demo
+        return error(422, "MULTI_PRODUCT_NOT_SUPPORTED", "SCM menerima satu produk per permintaan produksi")
+    if type(quantity) is not int or quantity <= 0:
+        return error(422, "VALIDATION_ERROR", "quantity wajib bilangan bulat > 0")
+    try:
+        requested_date = date.fromisoformat(body.get("requested_date") or "")
+    except (TypeError, ValueError):
+        return error(422, "VALIDATION_ERROR", "requested_date wajib format YYYY-MM-DD")
+
+    existing = fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s", (order_id,))
+    if existing:  # kiriman ulang dengan order_id sama tidak membuat pesanan ganda
+        return jsonify(existing), 200
+    if not fetch_one("SELECT 1 FROM products WHERE id = %s AND is_active", (product_id,)):
+        return error(422, "VALIDATION_ERROR", f"product_id {product_id} tidak ada di katalog SCM")
+
+    try:
+        with transaction() as cur:
+            needs = lock_needs(cur, product_id, quantity)  # kunci stok supaya tidak dipakai dua pesanan
+            ready = all(n["shortage"] == 0 for n in needs)
+            status = "MATERIAL_READY" if ready else "MATERIAL_SHORTAGE"
+            cur.execute(
+                "INSERT INTO production_requests (order_id, product_id, quantity, requested_date, status)"
+                " VALUES (%s, %s, %s, %s, %s)", (order_id, product_id, quantity, requested_date, status))
+            if ready:
+                allocate(cur, needs)
+            # MATERIAL_SHORTAGE: petugas membuat PR dari dashboard (backend/procurement.py)
+    except pymysql.err.IntegrityError:  # order_id sama masuk bersamaan
+        return jsonify(fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s",
+                                 (order_id,))), 200
+
+    return jsonify({"production_request_id": order_id, "order_id": order_id, "product_id": product_id,
+                    "quantity": quantity, "requested_date": requested_date.isoformat(), "status": status,
+                    "materials": needs}), 201
+
+
+@bp.get("/production-requests/<order_id>")
+def get_production_request(order_id):
+    row = fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s", (order_id,))
+    return jsonify(row) if row else error(404, "NOT_FOUND", f"Pesanan {order_id} tidak ditemukan")
+
+
+# ---------- Komplain kualitas dari CRM ----------
+
+QC_COLS = "complaint_id, order_id, lot_no, description, status, created_at"
+
+
+@bp.post("/quality-complaints")
+def create_quality_complaint():
+    body = request.get_json(silent=True) or {}
+    complaint_id, order_id, description = body.get("complaint_id"), body.get("order_id"), body.get("description")
+    lot_no = body.get("lot_no")
+    if not isinstance(complaint_id, str) or not 0 < len(complaint_id) <= 30:
+        return error(422, "VALIDATION_ERROR", "complaint_id wajib (string, maks 30 karakter)")
+    if not isinstance(description, str) or not description.strip():
+        return error(422, "VALIDATION_ERROR", "description wajib diisi")
+    if lot_no is not None and (not isinstance(lot_no, str) or len(lot_no) > 30):
+        return error(422, "VALIDATION_ERROR", "lot_no harus string, maks 30 karakter")
+
+    existing = fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s", (complaint_id,))
+    if existing:
+        return jsonify(existing), 200
+    if not fetch_one("SELECT 1 FROM production_requests WHERE order_id = %s", (order_id,)):
+        return error(422, "VALIDATION_ERROR", f"order_id {order_id} tidak dikenal SCM")
+
+    try:
+        with transaction() as cur:
+            cur.execute("INSERT INTO quality_complaints (complaint_id, order_id, lot_no, description)"
+                        " VALUES (%s, %s, %s, %s)", (complaint_id, order_id, lot_no, description.strip()))
+    except pymysql.err.IntegrityError:
+        return jsonify(fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s",
+                                 (complaint_id,))), 200
+    return jsonify(fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s",
+                             (complaint_id,))), 201
+
+
+@bp.get("/quality-complaints/<complaint_id>")
+def get_quality_complaint(complaint_id):
+    row = fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s", (complaint_id,))
+    return jsonify(row) if row else error(404, "NOT_FOUND", f"Komplain {complaint_id} tidak ditemukan")
+
+
+# ---------- Log integrasi ----------
+
+@bp.get("/integration-logs")
+def integration_logs():
+    return jsonify({"data": fetch_all("SELECT * FROM integration_logs ORDER BY id DESC LIMIT 100")})
+
+
+# ---------- Callback dari Keuangan ----------
+
+@external.post("/vendor-bills/<bill_no>/status")
+def vendor_bill_status(bill_no):
+    """Keuangan mengirim {"bill_no", "status": "UNPAID"|"PAID", "payable_minor", "currency"}."""
+    if g.partner != "FINANCE":
+        return error(403, "FORBIDDEN", "Hanya Keuangan yang boleh memanggil endpoint ini")
+    body = request.get_json(silent=True) or {}
+    payable = body.get("payable_minor")
+    if payable is not None and type(payable) is not int:
+        return error(400, "PAYLOAD_INVALID", "payable_minor harus bilangan bulat")
+    try:
+        procurement.set_bill_status(bill_no, body.get("status"), payable)
+    except ValueError as e:
+        return error(400, "PAYLOAD_INVALID", str(e))
+    except LookupError as e:
+        return error(404, "NOT_FOUND", str(e))
+    return jsonify({"bill_no": bill_no, "status": body.get("status")})

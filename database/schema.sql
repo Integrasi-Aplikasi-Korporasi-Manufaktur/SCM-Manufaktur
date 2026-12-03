@@ -1,0 +1,221 @@
+-- SCM PT Panata Jaya Mandiri (simulasi akademik) — Kelompok 8
+-- MySQL 8 / MariaDB (XAMPP). Jalankan: mysql -u root < database/schema.sql
+-- QC sengaja tidak ada (arahan Pak Aziz, 25 Nov 2026).
+
+DROP DATABASE IF EXISTS scm_panata;
+CREATE DATABASE scm_panata CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE scm_panata;
+
+-- ---------- Pengguna & master data ----------
+
+CREATE TABLE users (
+  id            INT AUTO_INCREMENT PRIMARY KEY,
+  username      VARCHAR(50)  NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  role          ENUM('ADMIN','PROCUREMENT','WAREHOUSE') NOT NULL,
+  employee_id   VARCHAR(20)  NULL COMMENT 'ID karyawan dari HRM'
+);
+
+CREATE TABLE suppliers (
+  id        VARCHAR(20)  PRIMARY KEY,
+  name      VARCHAR(100) NOT NULL,
+  phone     VARCHAR(30),
+  address   VARCHAR(255),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE raw_materials (
+  id              VARCHAR(20)  PRIMARY KEY,
+  name            VARCHAR(100) NOT NULL,
+  unit            VARCHAR(20)  NOT NULL,
+  stock           DECIMAL(12,2) NOT NULL DEFAULT 0,
+  allocated_stock DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT 'sudah dialokasikan ke pesanan yang belum diproses',
+  min_stock       DECIMAL(12,2) NOT NULL DEFAULT 0,
+  CHECK (stock >= 0 AND allocated_stock >= 0)
+);
+
+-- Katalog produk jadi milik SCM, dibaca CRM lewat GET /v1/scm/products
+CREATE TABLE products (
+  id             VARCHAR(20)  PRIMARY KEY,
+  name           VARCHAR(100) NOT NULL,
+  category       ENUM('AIR','OIL','FUEL','HYDRAULIC') NOT NULL,
+  price          DECIMAL(12,2) NOT NULL,
+  finished_stock INT NOT NULL DEFAULT 0,
+  is_active      BOOLEAN NOT NULL DEFAULT TRUE,
+  CHECK (finished_stock >= 0)
+);
+
+CREATE TABLE bill_of_materials (
+  product_id   VARCHAR(20) NOT NULL,
+  material_id  VARCHAR(20) NOT NULL,
+  qty_per_unit DECIMAL(10,3) NOT NULL,
+  PRIMARY KEY (product_id, material_id),
+  FOREIGN KEY (product_id)  REFERENCES products(id),
+  FOREIGN KEY (material_id) REFERENCES raw_materials(id)
+);
+
+CREATE TABLE material_prices (
+  id             INT AUTO_INCREMENT PRIMARY KEY,
+  material_id    VARCHAR(20) NOT NULL,
+  supplier_id    VARCHAR(20) NOT NULL,
+  price_minor    BIGINT NOT NULL COMMENT 'rupiah bulat (kontrak: *_minor, IDR)',
+  effective_date DATE NOT NULL,
+  FOREIGN KEY (material_id) REFERENCES raw_materials(id),
+  FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
+);
+
+-- ---------- Pesanan dari CRM ----------
+
+CREATE TABLE production_requests (
+  id             INT AUTO_INCREMENT PRIMARY KEY,
+  order_id       VARCHAR(30) NOT NULL UNIQUE COMMENT 'ID pesanan CRM; UNIQUE = anti duplikat',
+  product_id     VARCHAR(20) NOT NULL,
+  quantity       INT NOT NULL,
+  requested_date DATE NOT NULL,
+  status         ENUM('RECEIVED','MATERIAL_SHORTAGE','MATERIAL_READY','PRODUCED','SHIPPED') NOT NULL DEFAULT 'RECEIVED',
+  shipped_qty    INT NULL,
+  shipped_at     DATE NULL,
+  shipment_no    VARCHAR(30) NULL UNIQUE,
+  created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (product_id) REFERENCES products(id),
+  CHECK (quantity > 0)
+);
+
+-- ---------- Pengadaan ----------
+
+CREATE TABLE purchase_requests (
+  id                    INT AUTO_INCREMENT PRIMARY KEY,
+  pr_no                 VARCHAR(30) NOT NULL UNIQUE,
+  production_request_id INT NULL,
+  reason                VARCHAR(255),
+  status                ENUM('DRAFT','PO_CREATED') NOT NULL DEFAULT 'DRAFT' COMMENT 'persetujuan anggaran ada di PO, bukan PR',
+  assigned_officer_id   VARCHAR(20) NULL COMMENT 'employee_code petugas pengadaan dari HRM (role SCM_OPS)',
+  created_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
+);
+
+CREATE TABLE purchase_request_details (
+  pr_id       INT NOT NULL,
+  material_id VARCHAR(20) NOT NULL,
+  qty         INT NOT NULL COMMENT 'Keuangan hanya menerima qty bilangan bulat',
+  PRIMARY KEY (pr_id, material_id),
+  FOREIGN KEY (pr_id)       REFERENCES purchase_requests(id),
+  FOREIGN KEY (material_id) REFERENCES raw_materials(id)
+);
+
+CREATE TABLE purchase_orders (
+  id                  INT AUTO_INCREMENT PRIMARY KEY,
+  po_no               VARCHAR(30) NOT NULL UNIQUE,
+  pr_id               INT NOT NULL,
+  supplier_id         VARCHAR(20) NOT NULL,
+  -- PENDING_BUDGET: belum diterima Keuangan; ORDERED: anggaran direservasi (POST /v1/purchase-orders 201);
+  -- BUDGET_REJECTED: Keuangan menolak (422 BUDGET_INSUFFICIENT); RECEIVED: barang sudah datang
+  status              ENUM('PENDING_BUDGET','ORDERED','BUDGET_REJECTED','RECEIVED') NOT NULL DEFAULT 'PENDING_BUDGET',
+  finance_note        VARCHAR(255) NULL COMMENT 'pesan terakhir dari Keuangan',
+  assigned_officer_id VARCHAR(20) NULL,
+  supplier_invoice_no VARCHAR(30) NULL UNIQUE COMMENT 'tagihan supplier = bill_no di Keuangan',
+  bill_date           DATE NULL,
+  bill_status         ENUM('MATCHED','UNPAID','PAID') NULL COMMENT 'dari Keuangan (three-way match + callback)',
+  payable_minor       BIGINT NULL,
+  created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (pr_id)       REFERENCES purchase_requests(id),
+  FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
+);
+
+CREATE TABLE purchase_order_details (
+  po_id       INT NOT NULL,
+  material_id VARCHAR(20) NOT NULL,
+  qty              INT NOT NULL,
+  unit_price_minor BIGINT NOT NULL,
+  PRIMARY KEY (po_id, material_id),
+  FOREIGN KEY (po_id)       REFERENCES purchase_orders(id),
+  FOREIGN KEY (material_id) REFERENCES raw_materials(id)
+);
+
+CREATE TABLE goods_receipts (
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  gr_no       VARCHAR(30) NOT NULL UNIQUE,
+  po_id       INT NOT NULL,
+  received_at DATE NOT NULL,
+  employee_id VARCHAR(20) NULL COMMENT 'petugas gudang (HRM)',
+  sent_to_finance BOOLEAN NOT NULL DEFAULT FALSE,
+  FOREIGN KEY (po_id) REFERENCES purchase_orders(id)
+);
+
+CREATE TABLE goods_receipt_details (
+  gr_id        INT NOT NULL,
+  material_id  VARCHAR(20) NOT NULL,
+  qty_received INT NOT NULL,
+  PRIMARY KEY (gr_id, material_id),
+  FOREIGN KEY (gr_id)       REFERENCES goods_receipts(id),
+  FOREIGN KEY (material_id) REFERENCES raw_materials(id)
+);
+
+-- Riwayat semua perubahan stok bahan & produk jadi
+CREATE TABLE stock_movements (
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  item_type   ENUM('MATERIAL','PRODUCT') NOT NULL,
+  item_id     VARCHAR(20) NOT NULL,
+  direction   ENUM('IN','OUT') NOT NULL,
+  qty         DECIMAL(12,2) NOT NULL,
+  ref_type    VARCHAR(30) NOT NULL COMMENT 'GOODS_RECEIPT, USAGE, PRODUCTION, SHIPMENT, ...',
+  ref_no      VARCHAR(30) NOT NULL,
+  employee_id VARCHAR(20) NULL,
+  created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ---------- Data untuk Keuangan & HRM ----------
+
+CREATE TABLE production_costs (
+  id                    INT AUTO_INCREMENT PRIMARY KEY,
+  production_request_id INT NOT NULL UNIQUE,
+  amount_minor          BIGINT NOT NULL,
+  sent_to_finance_at    TIMESTAMP NULL,
+  FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
+);
+
+CREATE TABLE manpower_requests (
+  id                    INT AUTO_INCREMENT PRIMARY KEY,
+  production_request_id INT NOT NULL,
+  operators_needed      INT NOT NULL,
+  require_k3            BOOLEAN NOT NULL DEFAULT TRUE,
+  status                ENUM('DRAFT','SENT','FULFILLED') NOT NULL DEFAULT 'DRAFT',
+  created_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
+);
+
+CREATE TABLE overtime_logs (
+  id                    INT AUTO_INCREMENT PRIMARY KEY,
+  production_request_id INT NOT NULL,
+  employee_id           VARCHAR(20) NOT NULL,
+  work_date             DATE NOT NULL,
+  hours                 DECIMAL(4,1) NOT NULL,
+  sent_to_hrm_at        TIMESTAMP NULL,
+  FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
+);
+
+-- ---------- Komplain & log integrasi ----------
+
+CREATE TABLE quality_complaints (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  complaint_id VARCHAR(30) NOT NULL UNIQUE COMMENT 'ID dari CRM; UNIQUE = anti duplikat',
+  order_id     VARCHAR(30) NOT NULL,
+  lot_no       VARCHAR(30) NULL COMMENT 'dari CRM, untuk menelusuri bahan & supplier',
+  description  TEXT NOT NULL,
+  status       ENUM('RECEIVED','INVESTIGATING','RESOLVED') NOT NULL DEFAULT 'RECEIVED',
+  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES production_requests(order_id)
+);
+
+CREATE TABLE integration_logs (
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  request_id  VARCHAR(64) NOT NULL COMMENT 'X-Request-ID; kirim ulang memakai ID yang sama',
+  direction   ENUM('IN','OUT') NOT NULL,
+  partner     VARCHAR(20) NOT NULL COMMENT 'CRM / HRM / FINANCE',
+  method      VARCHAR(10) NOT NULL,
+  endpoint    VARCHAR(255) NOT NULL,
+  payload     TEXT NULL,
+  status_code INT NULL COMMENT 'NULL = partner tidak bisa dihubungi',
+  created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (request_id)
+);

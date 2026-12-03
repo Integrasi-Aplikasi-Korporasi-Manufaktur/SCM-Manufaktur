@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="row g-4">
+  <section class="col-lg-7">
+    <h1 class="h5 mb-3">Stok bahan baku</h1>
+    <div class="card">
+      <table class="table table-hover mb-0 align-middle">
+        <thead><tr>
+          <th>Kode</th><th>Bahan</th>
+          <th class="num">Stok</th><th class="num">Dialokasikan</th><th class="num">Tersedia</th><th class="num">Minimum</th>
+        </tr></thead>
+        <tbody>
+        {% for m in materials %}
+          <tr class="{{ 'table-warning' if m.below_min }}">
+            <td class="text-secondary">{{ m.id }}</td>
+            <td>{{ m.name }} {% if m.below_min %}<span class="badge text-bg-warning ms-1">di bawah minimum</span>{% endif %}</td>
+            <td class="num">{{ '%g' % m.stock }}</td>
+            <td class="num">{{ '%g' % m.allocated_stock }}</td>
+            <td class="num fw-semibold">{{ '%g' % (m.stock - m.allocated_stock) }} <span class="text-secondary fw-normal">{{ m.unit }}</span></td>
+            <td class="num">{{ '%g' % m.min_stock }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="col-lg-5">
+    <h2 class="h5 mb-3">Pesanan terbaru dari CRM</h2>
+    <div class="card">
+      {% if orders %}
+      <table class="table mb-0 align-middle">
+        <thead><tr><th>Order</th><th>Produk</th><th class="num">Qty</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+        {% for o in orders %}
+          <tr>
+            <td>{{ o.order_id }}</td>
+            <td>{{ o.product_id }}</td>
+            <td class="num">{{ o.quantity }}</td>
+            <td>{{ m.status(o.status) }}</td>
+            <td class="text-end">
+              {% if o.pr_no %}
+                <a href="{{ url_for('web.purchase_request', pr_no=o.pr_no) }}">{{ o.pr_no }}</a>
+              {% elif o.status == 'MATERIAL_SHORTAGE' %}
+                <form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">
+                  <button class="btn btn-sm btn-primary">Buat PR</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="card-body text-secondary">
+        Belum ada pesanan. Pesanan masuk saat CRM memanggil <code>POST /v1/scm/production-requests</code>.
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}
