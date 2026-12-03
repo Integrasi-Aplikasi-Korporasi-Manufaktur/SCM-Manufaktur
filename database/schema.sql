@@ -76,6 +76,7 @@ CREATE TABLE production_requests (
   shipped_qty    INT NULL,
   shipped_at     DATE NULL,
   shipment_no    VARCHAR(30) NULL UNIQUE,
+  crm_notified   BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'callback SHIPPED sudah diterima CRM',
   created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (product_id) REFERENCES products(id),
   CHECK (quantity > 0)

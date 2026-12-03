@@ -3,7 +3,7 @@ from datetime import date
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from backend import procurement
+from backend import procurement, production
 from backend.db import fetch_all, fetch_one, get_db
 from backend.procurement import FlowError
 
@@ -31,10 +31,37 @@ def dashboard():
         "SELECT id, name, unit, stock, allocated_stock, min_stock,"
         " stock - allocated_stock < min_stock AS below_min FROM raw_materials ORDER BY below_min DESC, id")
     orders = fetch_all(
-        "SELECT o.order_id, o.product_id, o.quantity, o.requested_date, o.status,"
+        "SELECT o.order_id, o.product_id, o.quantity, o.requested_date, o.status, o.shipment_no, o.crm_notified,"
         " (SELECT pr.pr_no FROM purchase_requests pr WHERE pr.production_request_id = o.id LIMIT 1) AS pr_no"
         " FROM production_requests o ORDER BY o.id DESC LIMIT 10")
     return render_template("dashboard.html", materials=materials, orders=orders)
+
+
+# ---------- Produksi & pengiriman ----------
+
+@bp.post("/orders/<order_id>/produced")
+def finish_production(order_id):
+    if _run(production.finish_production, order_id):
+        flash(f"Produksi {order_id} selesai: bahan keluar dari stok, produk jadi bertambah.", "success")
+    return redirect(url_for("web.dashboard"))
+
+
+@bp.post("/orders/<order_id>/ship")
+def ship_order(order_id):
+    result = _run(production.ship_order, order_id)
+    if result:
+        shipment_no, (sent, message) = result
+        flash(f"{order_id} dikirim ({shipment_no}).", "success")
+        _flash_finance("Callback ke CRM", sent, message)
+    return redirect(url_for("web.dashboard"))
+
+
+@bp.post("/orders/<order_id>/notify-crm")
+def notify_crm(order_id):
+    result = _run(production.notify_crm_shipped, order_id)
+    if result:
+        _flash_finance("Callback ke CRM", *result)
+    return redirect(url_for("web.dashboard"))
 
 
 # ---------- Pengadaan ----------

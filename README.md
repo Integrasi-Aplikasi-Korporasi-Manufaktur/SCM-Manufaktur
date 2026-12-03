@@ -49,6 +49,10 @@ HRM sudah live di https://hrm-panata-jaya-mandiri.up.railway.app. Keuangan dijal
 5. **Terima barang**: stok bertambah, mutasi tercatat, GR dikirim ke Keuangan, pesanan yang menunggu otomatis
    jadi `MATERIAL_READY`.
 6. **Tagihan supplier** → Keuangan mencocokkan PO/GR/tagihan. Status bayar datang lewat callback.
+7. Dashboard → **Produksi selesai**: bahan keluar sesuai BOM, produk jadi bertambah → `PRODUCED`.
+8. **Kirim**: produk jadi keluar, nomor `SHP-xxxx` → `SHIPPED`, lalu SCM memberi tahu CRM
+   (`PATCH /v1/crm/orders/{order_id}/status`) dan CRM meminta invoice ke Keuangan. Kalau CRM mati, muncul
+   tombol **Kirim ulang ke CRM**.
 
 ## Struktur
 
@@ -58,6 +62,7 @@ backend/
   db.py               koneksi MySQL, transaction(), log_integration()
   bom.py              hitung kebutuhan bahan (Tabel 2.1 proposal)
   procurement.py      alur PR → PO → GR → tagihan
+  production.py       produksi selesai, pengiriman, callback SHIPPED ke CRM
   integrations.py     send(): panggil CRM/HRM/Keuangan (OAuth, Idempotency-Key) + catat log
   routes/scm_api.py   /v1/scm/* untuk CRM, /api/v1/external/* untuk callback Keuangan
   routes/web.py       halaman untuk petugas SCM
@@ -71,11 +76,10 @@ tests/
 
 Sudah: skema 19 tabel, data simulasi 4 kategori filter + BOM, katalog produk, pesanan dari CRM + hitung BOM +
 alokasi stok, komplain kualitas, alur pengadaan lengkap ke Keuangan, petugas pengadaan dari HRM, callback status
-tagihan, log integrasi, auth per modul, anti-duplikat, dashboard stok.
+tagihan, produksi + pengiriman + callback SHIPPED ke CRM, log integrasi, auth per modul, anti-duplikat, dashboard stok.
 
 Belum (detail endpoint di `docs/api-contract.md`):
 
-- [ ] Penggunaan bahan, PRODUCED, pengiriman + callback SHIPPED ke CRM
 - [ ] Biaya produksi per pesanan ke Keuangan (`POST /v1/production-costs`)
 - [ ] Endpoint lembur yang ditarik HRM (`GET /v1/operasional/lembur`) + permintaan tenaga kerja ke HRM
 - [ ] Login / logout + hak akses (tabel `users` sudah ada). Halaman web sekarang terbuka tanpa login

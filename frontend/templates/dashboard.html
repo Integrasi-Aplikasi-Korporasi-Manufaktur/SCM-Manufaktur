@@ -41,7 +41,22 @@
             <td class="num">{{ o.quantity }}</td>
             <td>{{ m.status(o.status) }}</td>
             <td class="text-end">
-              {% if o.pr_no %}
+              {% if o.status == 'MATERIAL_READY' %}
+                <form method="post" action="{{ url_for('web.finish_production', order_id=o.order_id) }}">
+                  <button class="btn btn-sm btn-primary">Produksi selesai</button>
+                </form>
+              {% elif o.status == 'PRODUCED' %}
+                <form method="post" action="{{ url_for('web.ship_order', order_id=o.order_id) }}">
+                  <button class="btn btn-sm btn-primary">Kirim</button>
+                </form>
+              {% elif o.status == 'SHIPPED' %}
+                <span class="text-secondary">{{ o.shipment_no }}</span>
+                {% if not o.crm_notified %}
+                <form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}" class="mt-1">
+                  <button class="btn btn-sm btn-outline-warning">Kirim ulang ke CRM</button>
+                </form>
+                {% endif %}
+              {% elif o.pr_no %}
                 <a href="{{ url_for('web.purchase_request', pr_no=o.pr_no) }}">{{ o.pr_no }}</a>
               {% elif o.status == 'MATERIAL_SHORTAGE' %}
                 <form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">

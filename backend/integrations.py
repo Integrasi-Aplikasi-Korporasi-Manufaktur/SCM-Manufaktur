@@ -60,11 +60,12 @@ def ok(resp):
 
 
 def error_message(resp):
-    """Pesan error dari format bersama {"error": {"code", "message"}}."""
+    """Pesan error dari format bersama {"error": {"code", "message"}}, atau {"detail"} (FastAPI, dipakai CRM)."""
     if resp is None:
         return "tidak bisa dihubungi"
     try:
-        err = resp.json().get("error") or {}
+        body = resp.json()
+        err = body.get("error") or {"message": body.get("detail", "")}
         return f"{err.get('code', resp.status_code)}: {err.get('message', '')}".strip(": ")
     except (ValueError, AttributeError):
         return f"HTTP {resp.status_code}"

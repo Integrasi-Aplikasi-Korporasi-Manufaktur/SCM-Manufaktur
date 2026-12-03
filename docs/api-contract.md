@@ -33,6 +33,7 @@ jadi jalankan SCM di port 9001) dan CRM mengisi `SCM_NGROK_URL`.
 | `POST /v1/purchase-orders` | Keuangan | `purchase-order:{po_code}` | Buat PO. Sekaligus reservasi anggaran; `422 BUDGET_INSUFFICIENT` = PO ditolak |
 | `POST /v1/goods-receipts` | Keuangan | `goods-receipt:{gr_code}` | Catat penerimaan; `ownership: "BUYER"` |
 | `POST /v1/vendor-bills` | Keuangan | `vendor-bill:{supplier_invoice_no}` | Tagihan supplier, three-way match eksak |
+| `PATCH /v1/crm/orders/{order_id}/status` | CRM | — (CRM mengabaikan status yang sama) | Saat pesanan dikirim: `{order_id, status: "SHIPPED", shipped_qty, shipped_at, shipment_no}`. CRM lalu meminta invoice ke Keuangan. Token `CRM_API_TOKEN` = `CRM_KEY_FOR_SCM` di CRM |
 
 Contoh PO yang dikirim (demo 100 filter oli):
 
@@ -53,7 +54,6 @@ Contoh PO yang dikirim (demo 100 filter oli):
 
 | Endpoint | Arah | Catatan |
 |---|---|---|
-| `PATCH /v1/crm/orders/{order_id}/status` | SCM → CRM | Callback `SHIPPED` (CRM sudah siap menerima) |
 | `POST /v1/production-costs` | SCM → Keuangan | `{order_code, amount_minor, recorded_on, currency}` |
 | `GET /v1/operasional/lembur?periode=YYYY-MM` | HRM → SCM | **HRM yang menarik** lembur dari SCM: `{periode, items: [{periode, kode_karyawan, total_jam_lembur, catatan}]}` |
 | `POST /api/v1/external/manpower-requests` | SCM → HRM | `{requester_system: "SCM", department_code, cost_center, period, position_title, headcount, estimated_salary, reason}` |

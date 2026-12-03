@@ -4,12 +4,13 @@ Butuh MySQL (XAMPP) jalan; memakai database terpisah `scm_panata_test` (data dev
 Keuangan & HRM dipalsukan dengan respons sesuai kontrak di repo masing-masing.
 """
 import os
+from datetime import date
 import pathlib
 
 import pymysql
 import pytest
 
-from backend import procurement
+from backend import procurement, production
 from backend.app import create_app
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -48,8 +49,8 @@ def client(monkeypatch):
 
 @pytest.fixture
 def finance(monkeypatch):
-    """Palsu Keuangan/HRM. finance['po'] mengatur respons POST /v1/purchase-orders."""
-    state = {"calls": [], "po": FakeResp(201, {"status": "RECEIVED"})}
+    """Palsu Keuangan/HRM/CRM. finance['po'] / finance['crm'] mengatur respons PO dan callback SHIPPED."""
+    state = {"calls": [], "po": FakeResp(201, {"status": "RECEIVED"}), "crm": FakeResp(200, {"status": "SHIPPED"})}
 
     def fake_send(partner, method, path, payload=None, idempotency_key=None):
         state["calls"].append((partner, path, payload, idempotency_key))
@@ -62,9 +63,12 @@ def finance(monkeypatch):
         if path == "/v1/vendor-bills":
             subtotal = sum(i["qty"] * i["unit_price_minor"] for i in payload["items"])
             return FakeResp(201, {"status": "MATCHED", "payable_minor": subtotal + subtotal * 11 // 100})
+        if path.startswith("/v1/crm/orders/"):
+            return state["crm"]
         raise AssertionError(path)
 
     monkeypatch.setattr(procurement, "send", fake_send)
+    monkeypatch.setattr(production, "send", fake_send)
     return state
 
 
@@ -162,3 +166,32 @@ def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
         "order_id": "ORD-9", "requested_date": "2026-12-10",
         "items": [{"product_id": "OIL-001", "quantity": 1}, {"product_id": "AIR-001", "quantity": 1}]})
     assert r.status_code == 422 and r.json["error"]["code"] == "MULTI_PRODUCT_NOT_SUPPORTED"
+
+
+def test_produksi_kirim_dan_callback_shipped(client, finance):
+    assert order(client, "ORD-7", "AIR-001", 10).json["status"] == "MATERIAL_READY"  # stok bahan cukup
+    r = client.post("/orders/ORD-7/ship", follow_redirects=True)
+    assert "hanya pesanan PRODUCED" in r.text  # belum diproduksi
+
+    client.post("/orders/ORD-7/produced")
+    assert db("SELECT stock, allocated_stock FROM raw_materials WHERE id = 'MAT-004'") ==         {"stock": 190, "allocated_stock": 0}
+    assert db("SELECT finished_stock FROM products WHERE id = 'AIR-001'")["finished_stock"] == 30
+    assert "produksi hanya untuk MATERIAL_READY" in client.post("/orders/ORD-7/produced", follow_redirects=True).text
+    assert db("SELECT status FROM production_requests WHERE order_id = 'ORD-7'")["status"] == "PRODUCED"
+
+    finance["crm"] = None  # CRM mati: barang tetap terkirim, callback bisa diulang
+    client.post("/orders/ORD-7/ship")
+    o = db("SELECT status, shipped_qty, shipment_no, crm_notified FROM production_requests WHERE order_id = 'ORD-7'")
+    assert o == {"status": "SHIPPED", "shipped_qty": 10, "shipment_no": "SHP-0001", "crm_notified": 0}
+    assert db("SELECT finished_stock FROM products WHERE id = 'AIR-001'")["finished_stock"] == 20
+    assert "Kirim ulang ke CRM" in client.get("/").text
+
+    finance["crm"] = FakeResp(200, {"status": "SHIPPED"})
+    client.post("/orders/ORD-7/notify-crm")
+    partner, path, payload, _ = finance["calls"][-1]
+    assert (partner, path) == ("CRM", "/v1/crm/orders/ORD-7/status")
+    assert payload == {"order_id": "ORD-7", "status": "SHIPPED", "shipped_qty": 10,
+                       "shipped_at": date.today().isoformat(), "shipment_no": "SHP-0001"}
+    assert db("SELECT crm_notified FROM production_requests WHERE order_id = 'ORD-7'")["crm_notified"] == 1
+    assert "Kirim ulang ke CRM" not in client.get("/").text
+    assert client.get("/v1/scm/production-requests/ORD-7", headers=CRM).json["status"] == "SHIPPED"
