@@ -13,7 +13,7 @@ from datetime import date
 import pymysql
 from flask import Blueprint, g, jsonify, request
 
-from backend import procurement, workforce
+from backend import complaints, procurement, workforce
 from backend.db import fetch_all, fetch_one, log_integration, transaction
 from backend.procurement import allocate, lock_needs
 
@@ -63,7 +63,7 @@ for _bp in (bp, external, ops):
 
 # ---------- Katalog produk (CRM membaca) ----------
 
-PRODUCT_COLS = "id AS product_id, name, category, price, finished_stock"
+PRODUCT_COLS = "id AS product_id, name, category, 'pcs' AS unit, price, finished_stock, is_active"
 
 
 @bp.get("/products")
@@ -80,78 +80,100 @@ def get_product(product_id):
 # ---------- Pesanan produksi dari CRM ----------
 
 # production_request_id = order_id: CRM menyimpan nilai ini lalu memanggil GET /production-requests/{id}
-PR_COLS = ("order_id AS production_request_id, order_id, product_id, quantity, requested_date, status,"
+PR_COLS = ("id, order_id AS production_request_id, order_id, requested_date, status,"
            " shipped_qty, shipped_at, shipment_no")
+
+
+def _order_json(order_id):
+    order = fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s", (order_id,))
+    if not order:
+        return None
+    order["items"] = fetch_all("SELECT product_id, quantity FROM production_request_items"
+                               " WHERE production_request_id = %s ORDER BY product_id", (order.pop("id"),))
+    if len(order["items"]) == 1:  # bentuk lama (satu produk) tetap ada untuk klien yang membacanya
+        order.update(order["items"][0])
+    return order
+
+
+def _parse_items(body):
+    """items dari CRM [{product_id, quantity}], atau product_id + quantity datar. Kembalikan (items, pesan error)."""
+    items = body.get("items")
+    if not items and body.get("product_id") is not None:
+        items = [{"product_id": body.get("product_id"), "quantity": body.get("quantity")}]
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        return None, "items wajib berisi minimal satu {product_id, quantity}"
+    parsed = {}
+    for i in items:
+        product_id, quantity = i.get("product_id"), i.get("quantity")
+        if not isinstance(product_id, str) or not product_id:
+            return None, "product_id wajib string"
+        if type(quantity) is not int or quantity <= 0:
+            return None, f"quantity {product_id} wajib bilangan bulat > 0"
+        if product_id not in parsed and not fetch_one("SELECT 1 FROM products WHERE id = %s AND is_active", (product_id,)):
+            return None, f"product_id {product_id} tidak ada di katalog SCM"
+        parsed[product_id] = parsed.get(product_id, 0) + quantity  # CRM bisa memecah produk sama per diskon
+    return [{"product_id": p, "quantity": q} for p, q in parsed.items()], None
 
 
 @bp.post("/production-requests")
 def create_production_request():
     body = request.get_json(silent=True) or {}
-    order_id, product_id, quantity = body.get("order_id"), body.get("product_id"), body.get("quantity")
-    items = body.get("items")
-    if product_id is None and isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict):
-        product_id, quantity = items[0].get("product_id"), items[0].get("quantity")
+    order_id = body.get("order_id")
     if not isinstance(order_id, str) or not 0 < len(order_id) <= 30:
         return error(422, "VALIDATION_ERROR", "order_id wajib (string, maks 30 karakter)")
-    if product_id is None and isinstance(items, list) and len(items) > 1:
-        # shortcut: satu produk per permintaan (item terbuka CRM+SCM di API-ENDPOINT-MATRIX); upgrade ke
-        # tabel production_request_items kalau CRM memang mengirim pesanan multi-produk saat demo
-        return error(422, "MULTI_PRODUCT_NOT_SUPPORTED", "SCM menerima satu produk per permintaan produksi")
-    if type(quantity) is not int or quantity <= 0:
-        return error(422, "VALIDATION_ERROR", "quantity wajib bilangan bulat > 0")
+    existing = _order_json(order_id)
+    if existing:  # kiriman ulang dengan order_id sama tidak membuat pesanan ganda
+        return jsonify(existing), 200
+    items, problem = _parse_items(body)
+    if problem:
+        return error(422, "VALIDATION_ERROR", problem)
     try:
         requested_date = date.fromisoformat(body.get("requested_date") or "")
     except (TypeError, ValueError):
         return error(422, "VALIDATION_ERROR", "requested_date wajib format YYYY-MM-DD")
 
-    existing = fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s", (order_id,))
-    if existing:  # kiriman ulang dengan order_id sama tidak membuat pesanan ganda
-        return jsonify(existing), 200
-    if not fetch_one("SELECT 1 FROM products WHERE id = %s AND is_active", (product_id,)):
-        return error(422, "VALIDATION_ERROR", f"product_id {product_id} tidak ada di katalog SCM")
-
     try:
         with transaction() as cur:
-            needs = lock_needs(cur, product_id, quantity)  # kunci stok supaya tidak dipakai dua pesanan
+            needs = lock_needs(cur, items)  # kunci stok supaya tidak dipakai dua pesanan
             ready = all(n["shortage"] == 0 for n in needs)
-            status = "MATERIAL_READY" if ready else "MATERIAL_SHORTAGE"
-            cur.execute(
-                "INSERT INTO production_requests (order_id, product_id, quantity, requested_date, status)"
-                " VALUES (%s, %s, %s, %s, %s)", (order_id, product_id, quantity, requested_date, status))
+            cur.execute("INSERT INTO production_requests (order_id, requested_date, status) VALUES (%s, %s, %s)",
+                        (order_id, requested_date, "MATERIAL_READY" if ready else "MATERIAL_SHORTAGE"))
+            order_pk = cur.lastrowid
+            for i in items:
+                cur.execute("INSERT INTO production_request_items (production_request_id, product_id, quantity)"
+                            " VALUES (%s, %s, %s)", (order_pk, i["product_id"], i["quantity"]))
             if ready:
                 allocate(cur, needs)
             # MATERIAL_SHORTAGE: petugas membuat PR dari dashboard (backend/procurement.py)
     except pymysql.err.IntegrityError:  # order_id sama masuk bersamaan
-        return jsonify(fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s",
-                                 (order_id,))), 200
-
-    return jsonify({"production_request_id": order_id, "order_id": order_id, "product_id": product_id,
-                    "quantity": quantity, "requested_date": requested_date.isoformat(), "status": status,
-                    "materials": needs}), 201
+        return jsonify(_order_json(order_id)), 200
+    return jsonify({**_order_json(order_id), "materials": needs}), 201
 
 
 @bp.get("/production-requests/<order_id>")
 def get_production_request(order_id):
-    row = fetch_one(f"SELECT {PR_COLS} FROM production_requests WHERE order_id = %s", (order_id,))
+    row = _order_json(order_id)
     return jsonify(row) if row else error(404, "NOT_FOUND", f"Pesanan {order_id} tidak ditemukan")
 
 
 # ---------- Komplain kualitas dari CRM ----------
 
-QC_COLS = "complaint_id, order_id, lot_no, description, status, created_at"
+QC_COLS = "complaint_id, order_id, lot_no, description, priority, status, decision, note, created_at"
 
 
 @bp.post("/quality-complaints")
 def create_quality_complaint():
     body = request.get_json(silent=True) or {}
     complaint_id, order_id, description = body.get("complaint_id"), body.get("order_id"), body.get("description")
-    lot_no = body.get("lot_no")
+    lot_no, priority = body.get("lot_no"), body.get("priority")
     if not isinstance(complaint_id, str) or not 0 < len(complaint_id) <= 30:
         return error(422, "VALIDATION_ERROR", "complaint_id wajib (string, maks 30 karakter)")
     if not isinstance(description, str) or not description.strip():
         return error(422, "VALIDATION_ERROR", "description wajib diisi")
-    if lot_no is not None and (not isinstance(lot_no, str) or len(lot_no) > 30):
-        return error(422, "VALIDATION_ERROR", "lot_no harus string, maks 30 karakter")
+    if lot_no is not None and (not isinstance(lot_no, str) or len(lot_no) > 50):
+        return error(422, "VALIDATION_ERROR", "lot_no harus string, maks 50 karakter")
+    if priority is not None and (not isinstance(priority, str) or len(priority) > 20):
+        return error(422, "VALIDATION_ERROR", "priority harus string, maks 20 karakter")
 
     existing = fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s", (complaint_id,))
     if existing:
@@ -161,8 +183,8 @@ def create_quality_complaint():
 
     try:
         with transaction() as cur:
-            cur.execute("INSERT INTO quality_complaints (complaint_id, order_id, lot_no, description)"
-                        " VALUES (%s, %s, %s, %s)", (complaint_id, order_id, lot_no, description.strip()))
+            cur.execute("INSERT INTO quality_complaints (complaint_id, order_id, lot_no, description, priority)"
+                        " VALUES (%s, %s, %s, %s, %s)", (complaint_id, order_id, lot_no, description.strip(), priority))
     except pymysql.err.IntegrityError:
         return jsonify(fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s",
                                  (complaint_id,))), 200
@@ -201,6 +223,23 @@ def vendor_bill_status(bill_no):
     except LookupError as e:
         return error(404, "NOT_FOUND", str(e))
     return jsonify({"bill_no": bill_no, "status": body.get("status")})
+
+
+@external.post("/vendor-debit-notes/<debit_note_no>")
+def vendor_debit_note(debit_note_no):
+    """Keuangan mengirim {"lot_no", "supplier_code", "amount_minor", "currency"} setelah debit note terbit."""
+    if g.partner != "FINANCE":
+        return error(403, "FORBIDDEN", "Hanya Keuangan yang boleh memanggil endpoint ini")
+    body = request.get_json(silent=True) or {}
+    amount = body.get("amount_minor")
+    if type(amount) is not int or amount <= 0 or len(debit_note_no) > 30:
+        return error(400, "PAYLOAD_INVALID", "amount_minor wajib bilangan bulat > 0")
+    try:
+        complaints.debit_note_callback(debit_note_no, str(body.get("lot_no") or ""),
+                                       str(body.get("supplier_code") or ""), amount)
+    except LookupError as e:
+        return error(404, "NOT_FOUND", str(e))
+    return jsonify({"debit_note_no": debit_note_no, "status": "RECORDED"})
 
 
 # ---------- Token & health untuk HRM ----------

@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from backend.db import fetch_one, transaction
 from backend.integrations import error_message, ok, send
-from backend.procurement import FlowError
+from backend.procurement import FlowError, lock_needs, order_items
 
 
 def _lock_order(cur, order_id):
@@ -23,7 +23,12 @@ def _lock_order(cur, order_id):
     return order
 
 
-def finish_production(order_id):
+def _movement(cur, item_type, item_id, direction, qty, ref_type, ref_no, employee_id):
+    cur.execute("INSERT INTO stock_movements (item_type, item_id, direction, qty, ref_type, ref_no, employee_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)", (item_type, item_id, direction, qty, ref_type, ref_no, employee_id))
+
+
+def finish_production(order_id, employee_id=None):
     """Catat pemakaian bahan sesuai BOM, tambah stok produk jadi, lalu kirim biaya ke Keuangan.
 
     Kembalikan (biaya, (Keuangan menerima?, pesan))."""
@@ -31,27 +36,24 @@ def finish_production(order_id):
         order = _lock_order(cur, order_id)
         if order["status"] != "MATERIAL_READY":
             raise FlowError(f"Pesanan berstatus {order['status']}; produksi hanya untuk MATERIAL_READY")
-        cur.execute("SELECT b.material_id, b.qty_per_unit * %s AS need, m.stock FROM bill_of_materials b"
-                    " JOIN raw_materials m ON m.id = b.material_id WHERE b.product_id = %s FOR UPDATE",
-                    (order["quantity"], order["product_id"]))
-        for row in cur.fetchall():
-            if row["stock"] < row["need"]:
-                raise FlowError(f"Stok {row['material_id']} kurang dari kebutuhan, cek mutasi stok")
+        items = order_items(cur, order["id"])
+        for n in lock_needs(cur, items):
             # bahan ini sudah dialokasikan saat MATERIAL_READY, jadi alokasinya ikut dilepas
             cur.execute("UPDATE raw_materials SET stock = stock - %s, allocated_stock = allocated_stock - %s"
-                        " WHERE id = %s", (row["need"], row["need"], row["material_id"]))
-            cur.execute("INSERT INTO stock_movements (item_type, item_id, direction, qty, ref_type, ref_no)"
-                        " VALUES ('MATERIAL', %s, 'OUT', %s, 'USAGE', %s)", (row["material_id"], row["need"], order_id))
-        cur.execute("UPDATE products SET finished_stock = finished_stock + %s WHERE id = %s",
-                    (order["quantity"], order["product_id"]))
-        cur.execute("INSERT INTO stock_movements (item_type, item_id, direction, qty, ref_type, ref_no)"
-                    " VALUES ('PRODUCT', %s, 'IN', %s, 'PRODUCTION', %s)", (order["product_id"], order["quantity"], order_id))
+                        " WHERE id = %s AND stock >= %s", (n["need"], n["need"], n["material_id"], n["need"]))
+            if cur.rowcount == 0:
+                raise FlowError(f"Stok {n['material_id']} kurang dari kebutuhan, cek mutasi stok")
+            _movement(cur, "MATERIAL", n["material_id"], "OUT", n["need"], "USAGE", order_id, employee_id)
+        for item in items:
+            cur.execute("UPDATE products SET finished_stock = finished_stock + %s WHERE id = %s",
+                        (item["quantity"], item["product_id"]))
+            _movement(cur, "PRODUCT", item["product_id"], "IN", item["quantity"], "PRODUCTION", order_id, employee_id)
         cur.execute("UPDATE production_requests SET status = 'PRODUCED' WHERE id = %s", (order["id"],))
-        # biaya = bahan sesuai BOM x harga terbaru tiap bahan
-        cur.execute("SELECT ROUND(SUM(b.qty_per_unit * %s * (SELECT p.price_minor FROM material_prices p"
+        # biaya = bahan sesuai BOM x harga terbaru tiap bahan, untuk semua produk pesanan
+        cur.execute("SELECT ROUND(SUM(b.qty_per_unit * i.quantity * (SELECT p.price_minor FROM material_prices p"
                     "  WHERE p.material_id = b.material_id ORDER BY p.effective_date DESC, p.id DESC LIMIT 1)))"
-                    " AS amount FROM bill_of_materials b WHERE b.product_id = %s",
-                    (order["quantity"], order["product_id"]))
+                    " AS amount FROM production_request_items i JOIN bill_of_materials b ON b.product_id = i.product_id"
+                    " WHERE i.production_request_id = %s", (order["id"],))
         amount = int(cur.fetchone()["amount"] or 0)
         cur.execute("INSERT INTO production_costs (production_request_id, amount_minor, recorded_on)"
                     " VALUES (%s, %s, %s)", (order["id"], amount, date.today()))
@@ -76,7 +78,7 @@ def send_cost_to_finance(order_id):
     return True, "biaya tercatat sebagai HPP di Keuangan"
 
 
-def ship_order(order_id, shipped_at=None):
+def ship_order(order_id, shipped_at=None, employee_id=None):
     """Kirim seluruh pesanan: produk jadi keluar, status SHIPPED, lalu beri tahu CRM.
 
     Kembalikan (shipment_no, (CRM menerima?, pesan))."""
@@ -85,16 +87,17 @@ def ship_order(order_id, shipped_at=None):
         order = _lock_order(cur, order_id)
         if order["status"] != "PRODUCED":
             raise FlowError(f"Pesanan berstatus {order['status']}; hanya pesanan PRODUCED yang bisa dikirim")
-        cur.execute("SELECT finished_stock FROM products WHERE id = %s FOR UPDATE", (order["product_id"],))
-        if cur.fetchone()["finished_stock"] < order["quantity"]:
-            raise FlowError("Stok produk jadi tidak cukup untuk dikirim")
         shipment_no = f"SHP-{order['id']:04d}"
-        cur.execute("UPDATE products SET finished_stock = finished_stock - %s WHERE id = %s",
-                    (order["quantity"], order["product_id"]))
-        cur.execute("INSERT INTO stock_movements (item_type, item_id, direction, qty, ref_type, ref_no)"
-                    " VALUES ('PRODUCT', %s, 'OUT', %s, 'SHIPMENT', %s)", (order["product_id"], order["quantity"], shipment_no))
-        cur.execute("UPDATE production_requests SET status = 'SHIPPED', shipped_qty = quantity, shipped_at = %s,"
-                    " shipment_no = %s WHERE id = %s", (shipped_at, shipment_no, order["id"]))
+        items = order_items(cur, order["id"])
+        for item in items:
+            cur.execute("UPDATE products SET finished_stock = finished_stock - %s WHERE id = %s AND finished_stock >= %s",
+                        (item["quantity"], item["product_id"], item["quantity"]))
+            if cur.rowcount == 0:
+                raise FlowError(f"Stok produk jadi {item['product_id']} tidak cukup untuk dikirim")
+            _movement(cur, "PRODUCT", item["product_id"], "OUT", item["quantity"], "SHIPMENT", shipment_no, employee_id)
+        cur.execute("UPDATE production_requests SET status = 'SHIPPED', shipped_qty = %s, shipped_at = %s,"
+                    " shipment_no = %s WHERE id = %s",
+                    (sum(i["quantity"] for i in items), shipped_at, shipment_no, order["id"]))
     return shipment_no, notify_crm_shipped(order_id)
 
 

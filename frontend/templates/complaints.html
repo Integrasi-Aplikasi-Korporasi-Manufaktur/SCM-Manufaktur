@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Komplain{% endblock %}
+{% block content %}
+<h1 class="h5 mb-1">Komplain kualitas dari CRM</h1>
+<p class="small text-secondary">Masuk lewat <code>POST /v1/scm/quality-complaints</code>. Telusuri lot, putuskan, lalu status dikirim balik ke CRM.</p>
+<div class="card">
+  {% if complaints %}
+  <table class="table table-hover mb-0 align-middle">
+    <thead><tr><th>Komplain</th><th>Pesanan</th><th>Lot</th><th>Prioritas</th><th>Status</th><th>Keputusan</th><th>Debit note</th></tr></thead>
+    <tbody>
+    {% for c in complaints %}
+      <tr>
+        <td><a href="{{ url_for('web.complaint_detail', complaint_id=c.complaint_id) }}">{{ c.complaint_id }}</a></td>
+        <td>{{ c.order_id }}</td>
+        <td>{{ c.lot_no or '–' }}</td>
+        <td>{{ c.priority or '–' }}</td>
+        <td>{{ m.status(c.status) }}{% if not c.crm_notified and c.status != 'RECEIVED' %} <span class="small text-warning-emphasis">belum di CRM</span>{% endif %}</td>
+        <td>{{ c.decision or '–' }}</td>
+        <td>{{ c.debit_note_no or '–' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="card-body text-secondary">Belum ada komplain. Komplain masuk saat CRM meneruskan komplain kualitas pelanggan.</div>
+  {% endif %}
+</div>
+{% endblock %}

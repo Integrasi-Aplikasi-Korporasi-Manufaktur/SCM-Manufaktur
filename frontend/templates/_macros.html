@@ -3,7 +3,7 @@
 {%- set colors = {
   'MATERIAL_SHORTAGE': 'danger', 'BUDGET_REJECTED': 'danger',
   'DRAFT': 'secondary', 'UNPAID': 'secondary', 'MATCHED': 'secondary',
-  'PENDING_BUDGET': 'warning',
+  'PENDING_BUDGET': 'warning', 'INVESTIGATING': 'info',
 } -%}
 <span class="badge text-bg-{{ colors.get(value, 'primary') }}">{{ value }}</span>
 {%- else -%}<span class="text-secondary">–</span>{%- endif -%}

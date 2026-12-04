@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Mutasi stok{% endblock %}
+{% block content %}
+<h1 class="h5 mb-1">Mutasi stok</h1>
+<p class="small text-secondary">Setiap perubahan stok bahan dan produk jadi: penerimaan barang, pemakaian produksi, hasil produksi, dan pengiriman. 200 terakhir.</p>
+<div class="card">
+  {% if movements %}
+  <table class="table table-hover mb-0 align-middle">
+    <thead><tr><th>Waktu</th><th>Barang</th><th class="num">Masuk</th><th class="num">Keluar</th><th>Referensi</th><th>Oleh</th></tr></thead>
+    <tbody>
+    {% for s in movements %}
+      <tr>
+        <td class="text-nowrap small">{{ s.created_at }}</td>
+        <td>{{ s.item_id }} <span class="text-secondary">· {{ s.name }}</span></td>
+        <td class="num">{{ m.qty(s.qty) if s.direction == 'IN' else '' }}</td>
+        <td class="num">{{ m.qty(s.qty) if s.direction == 'OUT' else '' }}</td>
+        <td>{{ s.ref_type }} <span class="text-secondary">· {{ s.ref_no }}</span></td>
+        <td>{{ s.employee_id or '–' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="card-body text-secondary">Belum ada mutasi. Stok berubah saat barang diterima, diproduksi, atau dikirim.</div>
+  {% endif %}
+</div>
+{% endblock %}

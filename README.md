@@ -42,7 +42,8 @@ HRM sudah live di https://hrm-panata-jaya-mandiri.up.railway.app. Keuangan dijal
 
 ## Alur pengadaan (demo Tabel 3.5)
 
-1. CRM mengirim pesanan → SCM menghitung BOM. Stok kurang → status `MATERIAL_SHORTAGE`.
+1. CRM mengirim pesanan (boleh beberapa produk) → SCM menjumlah kebutuhan bahan dari BOM semua produk.
+   Stok kurang → status `MATERIAL_SHORTAGE`.
 2. Dashboard → **Buat PR**: jumlah = usulan beli (kebutuhan + stok minimum − stok tersedia).
 3. Pilih **petugas pengadaan** dari daftar staf SCM di HRM (arahan dosen).
 4. **Buat PO**: satu PO per supplier, langsung dikirim ke Keuangan. Keuangan mereservasi anggaran → `ORDERED`,
@@ -57,6 +58,14 @@ HRM sudah live di https://hrm-panata-jaya-mandiri.up.railway.app. Keuangan dijal
    (`PATCH /v1/crm/orders/{order_id}/status`) dan CRM meminta invoice ke Keuangan. Kalau CRM mati, muncul
    tombol **Kirim ulang ke CRM**.
 
+Halaman **Komplain**: komplain kualitas dari CRM. Penelusuran lot menampilkan bahan yang dipakai pesanan dan
+supplier asalnya (dari GR). Petugas gudang memajukan status `INVESTIGATING` → `RESOLVED` dengan keputusan
+(ditolak / penggantian / potongan harga); status dikirim ke CRM. Kalau supplier penyebabnya, akun pengadaan
+meminta debit note ke Keuangan (setelah CRM membuat credit note untuk pelanggan).
+
+Halaman **Master data**: tambah supplier, bahan, produk; ubah harga jual, stok minimum, harga beli baru;
+nonaktifkan supplier/produk. Stok tidak bisa diubah manual, hanya lewat mutasi (lihat halaman **Mutasi stok**).
+
 Halaman **Lembur & SDM**: catat lembur (HRM menariknya per bulan untuk payroll) dan kirim permintaan tenaga
 kerja ke HRM. Saat demo, HRM perlu mengisi alamat SCM (ngrok) di konfigurasi partner `scm` mereka.
 
@@ -68,6 +77,8 @@ backend/
   db.py               koneksi MySQL, transaction(), log_integration()
   bom.py              hitung kebutuhan bahan (Tabel 2.1 proposal)
   procurement.py      alur PR → PO → GR → tagihan
+  complaints.py       komplain kualitas: telusur lot, status ke CRM, debit note ke Keuangan
+  master_data.py      supplier, bahan + harga, produk
   production.py       produksi selesai + biaya ke Keuangan, pengiriman, callback SHIPPED ke CRM
   workforce.py        lembur (ditarik HRM) dan permintaan tenaga kerja ke HRM
   integrations.py     send(): panggil CRM/HRM/Keuangan (OAuth, Idempotency-Key) + catat log
@@ -81,14 +92,13 @@ tests/
 
 ## Status
 
-Sudah: skema 19 tabel, data simulasi 4 kategori filter + BOM, katalog produk, pesanan dari CRM + hitung BOM +
-alokasi stok, komplain kualitas, alur pengadaan lengkap ke Keuangan, petugas pengadaan dari HRM, callback status
-tagihan, produksi + biaya ke Keuangan, pengiriman + callback SHIPPED ke CRM, lembur & permintaan tenaga kerja
-ke HRM, login + role, log integrasi, auth per modul, anti-duplikat, dashboard stok.
+Sudah: skema 20 tabel, data simulasi 4 kategori filter + BOM, katalog produk, pesanan multi-produk dari CRM +
+hitung BOM + alokasi stok, alur pengadaan lengkap ke Keuangan, petugas pengadaan dari HRM, callback status
+tagihan, produksi + biaya ke Keuangan, pengiriman + callback SHIPPED ke CRM, komplain kualitas + telusur lot +
+status ke CRM + debit note, lembur & permintaan tenaga kerja ke HRM, master data, mutasi stok (tercatat siapa),
+login + role (tombol disembunyikan sesuai role), log integrasi, auth per modul, anti-duplikat. 12 tes.
 
-Belum (detail endpoint di `docs/api-contract.md`):
-
-- [ ] Master data CRUD: supplier, bahan, produk, BOM
-- [ ] Koleksi Postman
+Batasan yang disengaja: BOM hanya bisa dilihat (diubah lewat `seed.sql`); asal bahan di penelusuran lot = GR
+terakhir sebelum produksi (tidak ada lot per batch).
 
 QC bahan baku tidak dibuat sesuai arahan dosen (25 Nov 2026).

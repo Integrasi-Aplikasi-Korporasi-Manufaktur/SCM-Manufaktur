@@ -35,13 +35,29 @@ def _insert_numbered(cur, table, no_col, prefix, cols):
 
 # ---------- Stok & alokasi ----------
 
-def lock_needs(cur, product_id, quantity):
-    """Hitung kebutuhan bahan; baris bahan dikunci (FOR UPDATE) sampai transaksi selesai."""
-    cur.execute(
-        "SELECT b.material_id, m.name, m.unit, b.qty_per_unit, m.stock, m.allocated_stock, m.min_stock"
-        " FROM bill_of_materials b JOIN raw_materials m ON m.id = b.material_id"
-        " WHERE b.product_id = %s FOR UPDATE", (product_id,))
-    return material_needs(cur.fetchall(), quantity)
+def order_items(cur, order_pk):
+    cur.execute("SELECT product_id, quantity FROM production_request_items WHERE production_request_id = %s"
+                " ORDER BY product_id", (order_pk,))
+    return cur.fetchall()
+
+
+def lock_needs(cur, items):
+    """Kebutuhan bahan untuk semua produk pesanan (bahan yang sama dijumlah).
+
+    items: [{"product_id", "quantity"}]. Baris bahan dikunci (FOR UPDATE) sampai transaksi selesai."""
+    rows = {}
+    for item in items:
+        cur.execute(
+            "SELECT b.material_id, m.name, m.unit, b.qty_per_unit, m.stock, m.allocated_stock, m.min_stock"
+            " FROM bill_of_materials b JOIN raw_materials m ON m.id = b.material_id"
+            " WHERE b.product_id = %s FOR UPDATE", (item["product_id"],))
+        for row in cur.fetchall():
+            need = row["qty_per_unit"] * item["quantity"]
+            if row["material_id"] in rows:
+                rows[row["material_id"]]["qty_per_unit"] += need
+            else:
+                rows[row["material_id"]] = {**row, "qty_per_unit": need}
+    return material_needs(list(rows.values()), 1)  # qty_per_unit di sini sudah total kebutuhan
 
 
 def allocate(cur, needs):
@@ -52,11 +68,11 @@ def allocate(cur, needs):
 
 def allocate_waiting_orders(cur):
     """Setelah barang datang: pesanan MATERIAL_SHORTAGE yang kini cukup -> MATERIAL_READY (urut terlama)."""
-    cur.execute("SELECT id, order_id, product_id, quantity FROM production_requests"
+    cur.execute("SELECT id, order_id FROM production_requests"
                 " WHERE status = 'MATERIAL_SHORTAGE' ORDER BY id FOR UPDATE")
     ready = []
     for order in cur.fetchall():
-        needs = lock_needs(cur, order["product_id"], order["quantity"])
+        needs = lock_needs(cur, order_items(cur, order["id"]))
         if all(n["shortage"] == 0 for n in needs):
             allocate(cur, needs)
             cur.execute("UPDATE production_requests SET status = 'MATERIAL_READY' WHERE id = %s", (order["id"],))
@@ -67,13 +83,13 @@ def allocate_waiting_orders(cur):
 # ---------- Purchase request (internal SCM) ----------
 
 def pr_items(cur, pr_id):
-    """Item PR + harga (rupiah bulat) & supplier terbaru dari material_prices."""
+    """Item PR + harga (rupiah bulat) & supplier aktif terbaru dari material_prices."""
     cur.execute(
         "SELECT d.material_id, m.name, m.unit, d.qty,"
-        " (SELECT p.price_minor FROM material_prices p WHERE p.material_id = d.material_id"
-        "   ORDER BY p.effective_date DESC, p.id DESC LIMIT 1) AS unit_price_minor,"
-        " (SELECT p.supplier_id FROM material_prices p WHERE p.material_id = d.material_id"
-        "   ORDER BY p.effective_date DESC, p.id DESC LIMIT 1) AS supplier_id"
+        " (SELECT p.price_minor FROM material_prices p WHERE p.material_id = d.material_id AND p.supplier_id IN"
+        "   (SELECT s.id FROM suppliers s WHERE s.is_active) ORDER BY p.effective_date DESC, p.id DESC LIMIT 1) AS unit_price_minor,"
+        " (SELECT p.supplier_id FROM material_prices p WHERE p.material_id = d.material_id AND p.supplier_id IN"
+        "   (SELECT s.id FROM suppliers s WHERE s.is_active) ORDER BY p.effective_date DESC, p.id DESC LIMIT 1) AS supplier_id"
         " FROM purchase_request_details d JOIN raw_materials m ON m.id = d.material_id"
         " WHERE d.pr_id = %s ORDER BY d.material_id", (pr_id,))
     return cur.fetchall()
@@ -82,7 +98,7 @@ def pr_items(cur, pr_id):
 def create_pr_for_order(order_id):
     """Buat PR dari `suggested_purchase` pesanan yang kekurangan bahan. Kembalikan pr_no."""
     with transaction() as cur:
-        cur.execute("SELECT id, product_id, quantity, status FROM production_requests"
+        cur.execute("SELECT id, status FROM production_requests"
                     " WHERE order_id = %s FOR UPDATE", (order_id,))
         order = cur.fetchone()
         if not order:
@@ -93,7 +109,7 @@ def create_pr_for_order(order_id):
             return existing["pr_no"]
         if order["status"] != "MATERIAL_SHORTAGE":
             raise FlowError(f"Pesanan {order_id} berstatus {order['status']}, tidak perlu PR")
-        items = [n for n in lock_needs(cur, order["product_id"], order["quantity"]) if n["suggested_purchase"] > 0]
+        items = [n for n in lock_needs(cur, order_items(cur, order["id"])) if n["suggested_purchase"] > 0]
         if not items:
             raise FlowError("Stok sekarang sudah cukup, tidak perlu PR")
         pr_id, pr_no = _insert_numbered(cur, "purchase_requests", "pr_no", "PR", {
@@ -148,7 +164,7 @@ def create_pos(pr_no):
         by_supplier = defaultdict(list)
         for item in pr_items(cur, pr["id"]):
             if item["supplier_id"] is None:
-                raise FlowError(f"Bahan {item['material_id']} belum punya harga/supplier di material_prices")
+                raise FlowError(f"Bahan {item['material_id']} belum punya harga dari supplier aktif (Master data)")
             by_supplier[item["supplier_id"]].append(item)
         po_nos = []
         for supplier_id, items in sorted(by_supplier.items()):

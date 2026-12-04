@@ -9,10 +9,12 @@
     :root { --bs-primary: #0f6e56; --bs-primary-rgb: 15, 110, 86; --bs-link-color-rgb: 15, 110, 86; }
     .btn-primary { --bs-btn-bg: #0f6e56; --bs-btn-border-color: #0f6e56; --bs-btn-hover-bg: #0b5944; --bs-btn-hover-border-color: #0b5944; }
     .num { font-variant-numeric: tabular-nums; text-align: right; }
+    .navbar .nav-link { white-space: nowrap; }
+    .navbar-nav { flex-wrap: wrap; }
   </style>
 </head>
 <body class="bg-body-tertiary">
-  {% set nav = [('web.dashboard', 'Dashboard'), ('web.procurement_list', 'Pengadaan'), ('web.workforce_page', 'Lembur & SDM'), ('web.integration_logs', 'Log integrasi')] %}
+  {% set nav = [('web.dashboard', 'Dashboard'), ('web.procurement_list', 'Pengadaan'), ('web.stock_movements', 'Mutasi stok'), ('web.complaint_list', 'Komplain'), ('web.workforce_page', 'Lembur & SDM'), ('web.master_data_page', 'Master data'), ('web.integration_logs', 'Log integrasi')] %}
   <nav class="navbar navbar-expand bg-white border-bottom mb-4">
     <div class="container">
       <a class="navbar-brand fw-semibold" href="{{ url_for('web.dashboard') }}">SCM <span class="text-secondary fw-normal">PT Panata Jaya Mandiri</span></a>

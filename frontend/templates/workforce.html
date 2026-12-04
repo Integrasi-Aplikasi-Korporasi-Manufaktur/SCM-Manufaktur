@@ -24,6 +24,7 @@
   <section class="col-lg-7">
     <h1 class="h5 mb-1">Lembur operasional</h1>
     <p class="small text-secondary">HRM menarik rekap per bulan lewat <code>GET /v1/operasional/lembur</code> untuk payroll.</p>
+    {% if can('WAREHOUSE') %}
     <div class="card mb-3">
       <form method="post" action="{{ url_for('web.add_overtime') }}" class="card-body row g-2 align-items-end">
         <div class="col-md-5">
@@ -52,6 +53,7 @@
       <p class="small text-secondary px-3">HRM tidak bisa dihubungi, isi kode karyawan manual.</p>
       {% endif %}
     </div>
+    {% endif %}
     <div class="card">
       {% if overtime %}
       <table class="table mb-0 align-middle">
@@ -77,6 +79,7 @@
   <section class="col-lg-5">
     <h2 class="h5 mb-1">Permintaan tenaga kerja</h2>
     <p class="small text-secondary">Dikirim ke HRM; HRM yang merekrut dan menetapkan anggarannya.</p>
+    {% if can('WAREHOUSE') %}
     <div class="card mb-3">
       <form method="post" action="{{ url_for('web.create_manpower_request') }}" class="card-body row g-2">
         <div class="col-8">
@@ -105,6 +108,7 @@
         <div class="col-12"><button class="btn btn-primary">Kirim ke HRM</button></div>
       </form>
     </div>
+    {% endif %}
     <div class="card">
       {% if manpower %}
       <table class="table mb-0 align-middle">
@@ -116,7 +120,7 @@
             <td class="num">{{ r.headcount }}</td>
             <td>
               {% if r.hrm_request_code %}{{ r.hrm_request_code }}
-              {% else %}
+              {% elif can('WAREHOUSE') %}
               <form method="post" action="{{ url_for('web.send_manpower_request', request_id=r.id) }}">
                 <button class="btn btn-sm btn-outline-warning">Kirim ulang</button>
               </form>

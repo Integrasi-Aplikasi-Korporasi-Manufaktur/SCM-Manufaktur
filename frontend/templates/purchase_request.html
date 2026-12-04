@@ -27,11 +27,13 @@
   </section>
 
   <section class="col-lg-5">
-    {% if pr.status == 'DRAFT' %}
+    {% if pr.status == 'DRAFT' and not can('PROCUREMENT') %}
+    <div class="card"><div class="card-body small text-secondary">PR ini menunggu akun pengadaan memilih petugas dan membuat PO.</div></div>
+    {% elif pr.status == 'DRAFT' %}
     <div class="card mb-3">
       <div class="card-body">
         <h2 class="h6">1. Petugas pengadaan</h2>
-        <form method="post" action="{{ url_for('web.assign_officer', pr_no=pr.pr_no) }}" class="d-flex gap-2">
+        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.assign_officer', pr_no=pr.pr_no) }}" class="d-flex gap-2">
           {% if officers %}
           <select name="employee_code" class="form-select" aria-label="Petugas pengadaan" required>
             {% for e in officers %}
@@ -45,7 +47,7 @@
                  aria-label="Kode karyawan petugas pengadaan" required>
           {% endif %}
           <button class="btn btn-outline-secondary">Simpan</button>
-        </form>
+        </form>{% endif %}
         {% if officers is none %}
         <p class="small text-secondary mt-2 mb-0">HRM tidak bisa dihubungi, isi kode karyawan manual.</p>
         {% endif %}
@@ -58,9 +60,9 @@
       <div class="card-body">
         <h2 class="h6">2. Buat PO</h2>
         <p class="small text-secondary">Satu PO per supplier, langsung dikirim ke Keuangan untuk reservasi anggaran.</p>
-        <form method="post" action="{{ url_for('web.create_purchase_orders', pr_no=pr.pr_no) }}">
+        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.create_purchase_orders', pr_no=pr.pr_no) }}">
           <button class="btn btn-primary" {{ 'disabled' if not pr.assigned_officer_id }}>Buat PO &amp; kirim ke Keuangan</button>
-        </form>
+        </form>{% endif %}
       </div>
     </div>
     {% else %}

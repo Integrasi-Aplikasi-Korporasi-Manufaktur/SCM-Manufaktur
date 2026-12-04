@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Master data{% endblock %}
+{% block content %}
+{% set can_edit = session.user.role in ('PROCUREMENT', 'ADMIN') %}
+{% macro toggle(table, row) -%}
+  {% if can_edit %}
+  <form method="post" action="{{ url_for('web.update_master_data', table=table, row_id=row.id, column='is_active') }}">
+    <input type="hidden" name="value" value="{{ 0 if row.is_active else 1 }}">
+    <button class="btn btn-sm btn-link p-0">{{ 'Nonaktifkan' if row.is_active else 'Aktifkan' }}</button>
+  </form>
+  {% endif %}
+{%- endmacro %}
+
+<h1 class="h5 mb-1">Produk jadi</h1>
+<p class="small text-secondary">Katalog yang dibaca CRM lewat <code>GET /v1/scm/products</code>. Produk nonaktif tidak bisa dipesan.</p>
+<div class="card mb-4">
+  <table class="table mb-0 align-middle">
+    <thead><tr><th>Kode</th><th>Produk</th><th>BOM per unit</th><th class="num">Stok jadi</th><th class="num">Harga jual</th><th></th></tr></thead>
+    <tbody>
+    {% for p in products %}
+      <tr class="{{ 'text-secondary' if not p.is_active }}">
+        <td>{{ p.id }}</td>
+        <td>{{ p.name }} <span class="text-secondary small">· {{ p.category }}{% if not p.is_active %} · nonaktif{% endif %}</span></td>
+        <td class="small">{{ p.bom or '–' }}</td>
+        <td class="num">{{ p.finished_stock }}</td>
+        <td class="num">
+          {% if can_edit %}
+          <form method="post" action="{{ url_for('web.update_master_data', table='products', row_id=p.id, column='price') }}" class="d-flex gap-1 justify-content-end">
+            <input name="value" type="number" min="0" step="1" value="{{ '%d' % p.price }}" class="form-control form-control-sm num" style="width: 8rem" aria-label="Harga jual {{ p.id }}">
+            <button class="btn btn-sm btn-outline-primary">Simpan</button>
+          </form>
+          {% else %}{{ m.rupiah(p.price) }}{% endif %}
+        </td>
+        <td class="text-end">{{ toggle('products', p) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if can_edit %}
+  <form method="post" action="{{ url_for('web.add_master_data', kind='product') }}" class="card-footer row g-2 align-items-end">
+    <div class="col-md-2"><label class="form-label small" for="p-id">Kode</label><input id="p-id" name="id" class="form-control form-control-sm" placeholder="OIL-002" required></div>
+    <div class="col-md-4"><label class="form-label small" for="p-name">Nama</label><input id="p-name" name="name" class="form-control form-control-sm" maxlength="100" required></div>
+    <div class="col-md-2"><label class="form-label small" for="p-cat">Kategori</label>
+      <select id="p-cat" name="category" class="form-select form-select-sm">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="form-label small" for="p-price">Harga jual</label><input id="p-price" name="price" type="number" min="0" class="form-control form-control-sm" required></div>
+    <div class="col-md-2"><button class="btn btn-sm btn-primary w-100">Tambah produk</button></div>
+  </form>
+  {% endif %}
+</div>
+
+<h2 class="h5 mb-1">Bahan baku & harga</h2>
+<p class="small text-secondary">Stok hanya berubah lewat penerimaan barang, produksi, dan pengiriman. PO memakai harga terbaru.</p>
+<div class="card mb-4">
+  <table class="table mb-0 align-middle">
+    <thead><tr><th>Kode</th><th>Bahan</th><th class="num">Stok</th><th class="num">Minimum</th><th>Harga terbaru</th></tr></thead>
+    <tbody>
+    {% for x in materials %}
+      <tr>
+        <td>{{ x.id }}</td>
+        <td>{{ x.name }} <span class="text-secondary small">· {{ x.unit }}</span></td>
+        <td class="num">{{ m.qty(x.stock) }}</td>
+        <td class="num">
+          {% if can_edit %}
+          <form method="post" action="{{ url_for('web.update_master_data', table='raw_materials', row_id=x.id, column='min_stock') }}" class="d-flex gap-1 justify-content-end">
+            <input name="value" type="number" min="0" step="any" value="{{ m.qty(x.min_stock) }}" class="form-control form-control-sm num" style="width: 6rem" aria-label="Stok minimum {{ x.id }}">
+            <button class="btn btn-sm btn-outline-primary">Simpan</button>
+          </form>
+          {% else %}{{ m.qty(x.min_stock) }}{% endif %}
+        </td>
+        <td>{% if x.price_minor %}<span class="num">{{ m.rupiah(x.price_minor) }}</span> <span class="text-secondary small">· {{ x.supplier_id }} · {{ x.effective_date }}</span>{% else %}<span class="text-warning-emphasis">belum ada harga</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if can_edit %}
+  <form method="post" action="{{ url_for('web.add_master_data', kind='price') }}" class="card-footer row g-2 align-items-end">
+    <div class="col-md-4"><label class="form-label small" for="pr-mat">Harga baru untuk</label>
+      <select id="pr-mat" name="material_id" class="form-select form-select-sm">{% for x in materials %}<option value="{{ x.id }}">{{ x.id }} · {{ x.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-4"><label class="form-label small" for="pr-sup">Supplier</label>
+      <select id="pr-sup" name="supplier_id" class="form-select form-select-sm">{% for s in suppliers if s.is_active %}<option value="{{ s.id }}">{{ s.id }} · {{ s.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><label class="form-label small" for="pr-price">Harga (Rp)</label><input id="pr-price" name="price_minor" type="number" min="1" class="form-control form-control-sm" required></div>
+    <div class="col-md-2"><button class="btn btn-sm btn-primary w-100">Simpan harga</button></div>
+  </form>
+  <form method="post" action="{{ url_for('web.add_master_data', kind='material') }}" class="card-footer row g-2 align-items-end">
+    <div class="col-md-2"><label class="form-label small" for="m-id">Kode</label><input id="m-id" name="id" class="form-control form-control-sm" placeholder="MAT-010" required></div>
+    <div class="col-md-4"><label class="form-label small" for="m-name">Nama</label><input id="m-name" name="name" class="form-control form-control-sm" maxlength="100" required></div>
+    <div class="col-md-2"><label class="form-label small" for="m-unit">Satuan</label><input id="m-unit" name="unit" class="form-control form-control-sm" maxlength="20" placeholder="pcs" required></div>
+    <div class="col-md-2"><label class="form-label small" for="m-min">Minimum</label><input id="m-min" name="min_stock" type="number" min="0" class="form-control form-control-sm" value="0" required></div>
+    <div class="col-md-2"><button class="btn btn-sm btn-primary w-100">Tambah bahan</button></div>
+  </form>
+  {% endif %}
+</div>
+
+<h2 class="h5 mb-3">Supplier</h2>
+<div class="card">
+  <table class="table mb-0 align-middle">
+    <thead><tr><th>Kode</th><th>Nama</th><th>Telepon</th><th>Alamat</th><th></th></tr></thead>
+    <tbody>
+    {% for s in suppliers %}
+      <tr class="{{ 'text-secondary' if not s.is_active }}">
+        <td>{{ s.id }}</td>
+        <td>{{ s.name }}{% if not s.is_active %} <span class="small">· nonaktif</span>{% endif %}</td>
+        <td class="num text-start">{{ s.phone or '–' }}</td>
+        <td>{{ s.address or '–' }}</td>
+        <td class="text-end">{{ toggle('suppliers', s) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if can_edit %}
+  <form method="post" action="{{ url_for('web.add_master_data', kind='supplier') }}" class="card-footer row g-2 align-items-end">
+    <div class="col-md-2"><label class="form-label small" for="s-id">Kode</label><input id="s-id" name="id" class="form-control form-control-sm" placeholder="SUP-004" required></div>
+    <div class="col-md-4"><label class="form-label small" for="s-name">Nama</label><input id="s-name" name="name" class="form-control form-control-sm" maxlength="100" required></div>
+    <div class="col-md-2"><label class="form-label small" for="s-phone">Telepon</label><input id="s-phone" name="phone" class="form-control form-control-sm" maxlength="30"></div>
+    <div class="col-md-2"><label class="form-label small" for="s-addr">Alamat</label><input id="s-addr" name="address" class="form-control form-control-sm" maxlength="255"></div>
+    <div class="col-md-2"><button class="btn btn-sm btn-primary w-100">Tambah supplier</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

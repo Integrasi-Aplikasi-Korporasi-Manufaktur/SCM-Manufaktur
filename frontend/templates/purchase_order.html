@@ -36,9 +36,9 @@
       <div class="card-body">
         <h2 class="h6">Belum diterima Keuangan</h2>
         <p class="small text-secondary">Kirim ulang aman: Keuangan tidak membuat PO ganda.</p>
-        <form method="post" action="{{ url_for('web.send_purchase_order', po_no=po.po_no) }}">
+        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.send_purchase_order', po_no=po.po_no) }}">
           <button class="btn btn-primary">Kirim ulang ke Keuangan</button>
-        </form>
+        </form>{% endif %}
       </div>
     </div>
 
@@ -49,7 +49,7 @@
     <div class="card">
       <div class="card-body">
         <h2 class="h6">Terima barang (goods receipt)</h2>
-        <form method="post" action="{{ url_for('web.receive_goods', po_no=po.po_no) }}">
+        {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.receive_goods', po_no=po.po_no) }}">
           {% for i in items %}
           <label class="form-label small mb-1" for="qty_{{ i.material_id }}">{{ i.name }} (maks {{ i.qty }} {{ i.unit }})</label>
           <input class="form-control mb-2 num" type="number" min="0" max="{{ i.qty }}" step="1"
@@ -58,7 +58,7 @@
           <label class="form-label small mb-1" for="received_at">Tanggal terima</label>
           <input class="form-control mb-3" type="date" id="received_at" name="received_at" value="{{ today }}" required>
           <button class="btn btn-primary">Catat penerimaan</button>
-        </form>
+        </form>{% endif %}
       </div>
     </div>
 
@@ -70,9 +70,9 @@
         <p class="small text-secondary mb-0">Sudah diterima Keuangan.</p>
         {% else %}
         <p class="small text-secondary">Belum diterima Keuangan.</p>
-        <form method="post" action="{{ url_for('web.send_goods_receipt', gr_no=receipt.gr_no) }}">
+        {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.send_goods_receipt', gr_no=receipt.gr_no) }}">
           <button class="btn btn-outline-secondary btn-sm">Kirim ulang GR ke Keuangan</button>
-        </form>
+        </form>{% endif %}
         {% endif %}
       </div>
     </div>
@@ -84,13 +84,13 @@
         <p class="small text-secondary mb-0">Utang ke supplier (termasuk PPN): <span class="num">{{ m.rupiah(po.payable_minor) }}</span></p>
         {% else %}
         <p class="small text-secondary">Keuangan mencocokkan PO, GR, dan tagihan (three-way match).</p>
-        <form method="post" action="{{ url_for('web.submit_vendor_bill', po_no=po.po_no) }}">
+        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.submit_vendor_bill', po_no=po.po_no) }}">
           <label class="form-label small mb-1" for="supplier_invoice_no">No. tagihan supplier</label>
           <input class="form-control mb-2" id="supplier_invoice_no" name="supplier_invoice_no" maxlength="30" placeholder="SI-001" required>
           <label class="form-label small mb-1" for="bill_date">Tanggal tagihan</label>
           <input class="form-control mb-3" type="date" id="bill_date" name="bill_date" value="{{ today }}" required>
           <button class="btn btn-primary" {{ 'disabled' if not receipt.sent_to_finance }}>Kirim tagihan ke Keuangan</button>
-        </form>
+        </form>{% endif %}
         {% endif %}
       </div>
     </div>

@@ -10,7 +10,7 @@ import pathlib
 import pymysql
 import pytest
 
-from backend import procurement, production, workforce
+from backend import complaints, procurement, production, workforce
 from backend.app import create_app
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -60,7 +60,9 @@ def finance(monkeypatch):
     """Palsu Keuangan/HRM/CRM. finance['po'] / finance['crm'] mengatur respons PO dan callback SHIPPED."""
     state = {"calls": [], "po": FakeResp(201, {"status": "RECEIVED"}), "crm": FakeResp(200, {"status": "SHIPPED"}),
              "cost": FakeResp(201, {"status": "POSTED"}),
-             "hrm": FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"})}
+             "hrm": FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"}),
+             "complaint": FakeResp(200, {"status": "IN_PROGRESS"}),
+             "debit": FakeResp(201, {"debit_note_no": "VDN-001", "status": "ISSUED", "amount_minor": 340000})}
 
     def fake_send(partner, method, path, payload=None, idempotency_key=None):
         state["calls"].append((partner, path, payload, idempotency_key))
@@ -79,11 +81,16 @@ def finance(monkeypatch):
             return state["cost"]
         if path == "/api/v1/external/manpower-requests":
             return state["hrm"]
+        if path.startswith("/v1/crm/complaints/"):
+            return state["complaint"]
+        if path == "/v1/vendor-debit-notes":
+            return state["debit"]
         raise AssertionError(path)
 
     monkeypatch.setattr(procurement, "send", fake_send)
     monkeypatch.setattr(production, "send", fake_send)
     monkeypatch.setattr(workforce, "send", fake_send)
+    monkeypatch.setattr(complaints, "send", fake_send)
     return state
 
 
@@ -177,10 +184,30 @@ def test_anggaran_ditolak_dan_keuangan_mati(client, finance):
 def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
     assert client.get("/v1/scm/products", headers={"Authorization": "Bearer salah"}).status_code == 401
     assert client.get("/v1/scm/products", headers={"X-API-Key": "test-crm"}).status_code == 200
+    bad = client.post("/v1/scm/production-requests", headers=CRM, json={
+        "order_id": "ORD-8", "requested_date": "2026-12-10", "items": [{"product_id": "XXX-001", "quantity": 1}]})
+    assert bad.status_code == 422 and "XXX-001" in bad.json["error"]["message"]
+
+    # OIL-001 dan FUEL-001 sama-sama memakai gasket (MAT-002) & rumah filter (MAT-003): kebutuhan dijumlah
     r = client.post("/v1/scm/production-requests", headers=CRM, json={
         "order_id": "ORD-9", "requested_date": "2026-12-10",
-        "items": [{"product_id": "OIL-001", "quantity": 1}, {"product_id": "AIR-001", "quantity": 1}]})
-    assert r.status_code == 422 and r.json["error"]["code"] == "MULTI_PRODUCT_NOT_SUPPORTED"
+        "items": [{"product_id": "OIL-001", "quantity": 6, "unit_price": 85000},
+                  {"product_id": "FUEL-001", "quantity": 5}, {"product_id": "OIL-001", "quantity": 4}]})
+    assert r.status_code == 201 and r.json["status"] == "MATERIAL_READY" and "product_id" not in r.json
+    assert {m["material_id"]: m["need"] for m in r.json["materials"]}["MAT-002"] == 15
+    assert db("SELECT allocated_stock FROM raw_materials WHERE id = 'MAT-003'")["allocated_stock"] == 15
+
+    client.post("/orders/ORD-9/produced")
+    _, path, payload, _ = finance["calls"][-1]
+    assert path == "/v1/production-costs" and payload["amount_minor"] ==         10 * (12000 + 3500 + 18000) + 5 * (14000 + 3500 + 18000)
+    assert db("SELECT stock, allocated_stock FROM raw_materials WHERE id = 'MAT-002'") ==         {"stock": 135, "allocated_stock": 0}
+    client.post("/orders/ORD-9/ship")
+    assert db("SELECT shipped_qty FROM production_requests WHERE order_id = 'ORD-9'")["shipped_qty"] == 15
+    assert db("SELECT finished_stock FROM products WHERE id = 'FUEL-001'")["finished_stock"] == 10
+    got = client.get("/v1/scm/production-requests/ORD-9", headers=CRM).json
+    assert got["status"] == "SHIPPED" and got["items"] == [
+        {"product_id": "FUEL-001", "quantity": 5}, {"product_id": "OIL-001", "quantity": 10}]
+    assert "FUEL-001 × 5, OIL-001 × 10" in client.get("/").text
 
 
 def test_produksi_kirim_dan_callback_shipped(client, finance):
@@ -270,6 +297,7 @@ def test_login_dan_hak_akses(client, finance):
     assert r.headers["Location"] == "/"  # next ke situs lain diabaikan
 
     order(client)  # gudang tidak boleh membuat PR, pengadaan boleh
+    assert "Buat PR" not in anon.get("/").text and "Buat PR" in client.get("/").text  # tombol disembunyikan
     r = anon.post("/orders/ORD-001/purchase-request", follow_redirects=True)
     assert "tidak boleh" in r.text and db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 0
     login(anon, "pengadaan")
@@ -277,3 +305,66 @@ def test_login_dan_hak_akses(client, finance):
     assert db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 1
     anon.post("/logout")
     assert anon.get("/").status_code == 302
+
+
+def test_komplain_telusur_lot_dan_debit_note(client, finance):
+    order(client, "ORD-5", "AIR-001", 10)
+    client.post("/orders/ORD-5/produced")
+    complaint = {"complaint_id": "CMP-001", "order_id": "ORD-5", "lot_no": "LOT-" + "X" * 46,
+                 "description": "Seal bocor", "priority": "HIGH"}
+    assert client.post("/v1/scm/quality-complaints", headers=CRM, json=complaint).status_code == 201
+    assert "MAT-006" in client.get("/complaints/CMP-001").text  # bahan yang dipakai pesanan ini
+
+    r = client.post("/complaints/CMP-001/status", data={"status": "RESOLVED"}, follow_redirects=True)
+    assert "Pilih keputusan" in r.text
+    finance["complaint"] = None  # CRM mati: keputusan tetap tersimpan, bisa dikirim ulang
+    client.post("/complaints/CMP-001/status", data={"status": "RESOLVED", "decision": "PENGGANTIAN",
+                                                   "supplier_id": "SUP-002", "note": "Seal cacat"})
+    assert "Kirim ulang status ke CRM" in client.get("/complaints/CMP-001").text
+    finance["complaint"] = FakeResp(200, {"status": "RESOLVED"})
+    client.post("/complaints/CMP-001/notify-crm")
+    partner, path, payload, _ = finance["calls"][-1]
+    assert (partner, path) == ("CRM", "/v1/crm/complaints/CMP-001/status")
+    assert payload == {"status": "RESOLVED", "note": "Seal cacat", "decision": "PENGGANTIAN"}
+    got = client.get("/v1/scm/quality-complaints/CMP-001", headers=CRM).json
+    assert (got["status"], got["decision"], got["note"]) == ("RESOLVED", "PENGGANTIAN", "Seal cacat")
+    r = client.post("/complaints/CMP-001/status", data={"status": "INVESTIGATING"}, follow_redirects=True)
+    assert "sudah RESOLVED" in r.text
+
+    finance["debit"] = FakeResp(422, {"error": {"code": "COMPLAINT_NOT_APPROVED", "message": "belum disetujui"}})
+    r = client.post("/complaints/CMP-001/debit-note", follow_redirects=True)
+    assert "menunggu credit note dari CRM" in r.text
+    # Keuangan menerbitkan lewat jalur lain lalu memanggil balik SCM
+    cb = {"lot_no": complaint["lot_no"], "supplier_code": "SUP-002", "amount_minor": 340000, "currency": "IDR"}
+    assert client.post("/api/v1/external/vendor-debit-notes/VDN-001", headers=CRM, json=cb).status_code == 403
+    assert client.post("/api/v1/external/vendor-debit-notes/VDN-001", headers=FINANCE, json=cb).status_code == 200
+    assert db("SELECT debit_note_no, debit_amount_minor FROM quality_complaints") ==         {"debit_note_no": "VDN-001", "debit_amount_minor": 340000}
+    _, path, payload, key = finance["calls"][-1]
+    assert key == "vendor-debit-note:CMP-001" and payload["supplier_code"] == "SUP-002"
+    assert payload["issued_on"] == date.today().isoformat()
+
+
+def test_master_data_dan_pencatat_mutasi_stok(client, finance):
+    assert client.post("/master-data/supplier", data={"id": "sup-004", "name": "PT Baru"}).status_code == 302
+    r = client.post("/master-data/supplier", data={"id": "SUP-004", "name": "Ganda"}, follow_redirects=True)
+    assert "sudah ada" in r.text
+    client.post("/master-data/price", data={"material_id": "MAT-001", "supplier_id": "SUP-004", "price_minor": "11000"})
+    client.post("/master-data/products/OIL-001/price", data={"value": "90000"})
+    assert client.get("/v1/scm/products/OIL-001", headers=CRM).json["price"] == 90000
+    r = client.post("/master-data/products/OIL-001/finished_stock", data={"value": "999"}, follow_redirects=True)
+    assert "tidak bisa diubah" in r.text  # stok hanya lewat mutasi
+
+    # supplier nonaktif tidak dipakai di PO; harga aktif terbaru yang dipakai
+    client.post("/master-data/suppliers/SUP-004/is_active", data={"value": "0"})
+    order(client)
+    client.post("/orders/ORD-001/purchase-request")
+    client.post("/purchase-requests/PR-0001/officer", data={"employee_code": "EMP-003"})
+    client.post("/purchase-requests/PR-0001/purchase-orders")
+    assert db("SELECT supplier_id FROM purchase_orders")["supplier_id"] == "SUP-001"
+
+    gudang = client.application.test_client()
+    login(gudang, "gudang")
+    assert "Tambah supplier" not in gudang.get("/master-data").text
+    gudang.post("/purchase-orders/PO-0001/receive", data={"qty_MAT-001": "60", "received_at": "2026-12-05"})
+    assert db("SELECT employee_id FROM stock_movements WHERE ref_type = 'GOODS_RECEIPT'")["employee_id"] == "EMP-004"
+    assert "EMP-004" in client.get("/stock-movements").text

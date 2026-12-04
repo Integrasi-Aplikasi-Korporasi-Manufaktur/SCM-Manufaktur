@@ -5,7 +5,7 @@ from functools import wraps
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
-from backend import procurement, production, workforce
+from backend import complaints, master_data, procurement, production, workforce
 from backend.db import fetch_all, fetch_one, get_db
 from backend.procurement import FlowError
 
@@ -28,6 +28,17 @@ def _flash_partner(label, sent_ok, message):
 
 
 # ---------- Login & hak akses ----------
+
+@bp.app_context_processor
+def role_helpers():
+    # tombol yang tidak boleh dipakai role ini tidak ditampilkan; @roles tetap menjaga di server
+    return {"can": lambda role: session.get("user", {}).get("role") in (role, "ADMIN")}
+
+
+def _actor():
+    """Siapa yang memindahkan stok: employee_code HRM, atau username kalau akun tidak terhubung ke HRM."""
+    return session["user"]["employee_id"] or session["user"]["username"][:20]
+
 
 @bp.before_request
 def require_login():
@@ -78,7 +89,9 @@ def dashboard():
         "SELECT id, name, unit, stock, allocated_stock, min_stock,"
         " stock - allocated_stock < min_stock AS below_min FROM raw_materials ORDER BY below_min DESC, id")
     orders = fetch_all(
-        "SELECT o.order_id, o.product_id, o.quantity, o.requested_date, o.status, o.shipment_no, o.crm_notified,"
+        "SELECT o.order_id, o.requested_date,"
+        " (SELECT GROUP_CONCAT(CONCAT(i.product_id, ' × ', i.quantity) ORDER BY i.product_id SEPARATOR ', ')"
+        "   FROM production_request_items i WHERE i.production_request_id = o.id) AS products, o.status, o.shipment_no, o.crm_notified,"
         " (SELECT pr.pr_no FROM purchase_requests pr WHERE pr.production_request_id = o.id LIMIT 1) AS pr_no,"
         " c.id IS NOT NULL AND c.sent_to_finance_at IS NULL AS cost_unsent"
         " FROM production_requests o LEFT JOIN production_costs c ON c.production_request_id = o.id"
@@ -91,7 +104,7 @@ def dashboard():
 @bp.post("/orders/<order_id>/produced")
 @roles("WAREHOUSE")
 def finish_production(order_id):
-    result = _run(production.finish_production, order_id)
+    result = _run(production.finish_production, order_id, _actor())
     if result:
         amount, sent = result
         flash(f"Produksi {order_id} selesai: bahan keluar dari stok, produk jadi bertambah.", "success")
@@ -111,7 +124,7 @@ def send_production_cost(order_id):
 @bp.post("/orders/<order_id>/ship")
 @roles("WAREHOUSE")
 def ship_order(order_id):
-    result = _run(production.ship_order, order_id)
+    result = _run(production.ship_order, order_id, None, _actor())
     if result:
         shipment_no, (sent, message) = result
         flash(f"{order_id} dikirim ({shipment_no}).", "success")
@@ -215,7 +228,7 @@ def receive_goods(po_no):
     except ValueError:
         flash("Tanggal atau jumlah tidak valid (jumlah harus bilangan bulat)", "warning")
         return redirect(url_for("web.purchase_order", po_no=po_no))
-    result = _run(procurement.receive_goods, po_no, quantities, received_at)
+    result = _run(procurement.receive_goods, po_no, quantities, received_at, _actor())
     if result:
         gr_no, ready_orders, (sent, message) = result
         flash(f"{gr_no} dicatat, stok bertambah.", "success")
@@ -302,6 +315,103 @@ def send_manpower_request(request_id):
     if result:
         _flash_partner("Permintaan tenaga kerja ke HRM", *result)
     return redirect(url_for("web.workforce_page"))
+
+
+# ---------- Komplain kualitas (dari CRM) ----------
+
+@bp.get("/complaints")
+def complaint_list():
+    rows = fetch_all("SELECT q.complaint_id, q.order_id, q.lot_no, q.priority, q.status, q.decision,"
+                     " q.crm_notified, q.debit_note_no, q.created_at FROM quality_complaints q ORDER BY q.id DESC")
+    return render_template("complaints.html", complaints=rows)
+
+
+@bp.get("/complaints/<complaint_id>")
+def complaint_detail(complaint_id):
+    try:
+        c = complaints.get(complaint_id)
+    except LookupError:
+        abort(404)
+    return render_template("complaint.html", c=c, trace=complaints.trace(c["order_id"]),
+                           suppliers=fetch_all("SELECT id, name FROM suppliers ORDER BY id"),
+                           statuses=complaints.STATUSES, decisions=complaints.DECISIONS)
+
+
+@bp.post("/complaints/<complaint_id>/status")
+@roles("WAREHOUSE")
+def update_complaint(complaint_id):
+    f = request.form
+    result = _run(complaints.update, complaint_id, f.get("status"), f.get("decision"), f.get("note"),
+                  f.get("supplier_id"))
+    if result:
+        _flash_partner(f"Komplain {complaint_id} ke CRM", *result)
+    return redirect(url_for("web.complaint_detail", complaint_id=complaint_id))
+
+
+@bp.post("/complaints/<complaint_id>/notify-crm")
+@roles("WAREHOUSE")
+def notify_crm_complaint(complaint_id):
+    result = _run(complaints.notify_crm, complaint_id)
+    if result:
+        _flash_partner(f"Komplain {complaint_id} ke CRM", *result)
+    return redirect(url_for("web.complaint_detail", complaint_id=complaint_id))
+
+
+@bp.post("/complaints/<complaint_id>/debit-note")
+@roles("PROCUREMENT")
+def request_debit_note(complaint_id):
+    result = _run(complaints.request_debit_note, complaint_id)
+    if result:
+        _flash_partner("Debit note ke Keuangan", *result)
+    return redirect(url_for("web.complaint_detail", complaint_id=complaint_id))
+
+
+# ---------- Master data ----------
+
+@bp.get("/master-data")
+def master_data_page():
+    return render_template(
+        "master_data.html", categories=master_data.CATEGORIES,
+        suppliers=fetch_all("SELECT * FROM suppliers ORDER BY id"),
+        materials=fetch_all(
+            "SELECT m.*, p.price_minor, p.supplier_id, p.effective_date FROM raw_materials m"
+            " LEFT JOIN material_prices p ON p.id = (SELECT x.id FROM material_prices x WHERE x.material_id = m.id"
+            "  ORDER BY x.effective_date DESC, x.id DESC LIMIT 1) ORDER BY m.id"),
+        products=fetch_all(
+            "SELECT p.*, (SELECT GROUP_CONCAT(CONCAT(b.material_id, ' × ', 0 + b.qty_per_unit)"
+            "  ORDER BY b.material_id SEPARATOR ', ') FROM bill_of_materials b WHERE b.product_id = p.id) AS bom"
+            " FROM products p ORDER BY p.id"))
+
+
+@bp.post("/master-data/<kind>")
+@roles("PROCUREMENT")
+def add_master_data(kind):
+    action = {"supplier": master_data.add_supplier, "material": master_data.add_material,
+              "product": master_data.add_product, "price": master_data.add_price}.get(kind)
+    if not action:
+        abort(404)
+    if _run(action, request.form):
+        flash("Master data tersimpan.", "success")
+    return redirect(url_for("web.master_data_page"))
+
+
+@bp.post("/master-data/<table>/<row_id>/<column>")
+@roles("PROCUREMENT")
+def update_master_data(table, row_id, column):
+    if _run(master_data.update, table, row_id, column, request.form.get("value")):
+        flash(f"{row_id} diperbarui.", "success")
+    return redirect(url_for("web.master_data_page"))
+
+
+# ---------- Mutasi stok ----------
+
+@bp.get("/stock-movements")
+def stock_movements():
+    rows = fetch_all("SELECT s.*, COALESCE(m.name, p.name) AS name FROM stock_movements s"
+                     " LEFT JOIN raw_materials m ON s.item_type = 'MATERIAL' AND m.id = s.item_id"
+                     " LEFT JOIN products p ON s.item_type = 'PRODUCT' AND p.id = s.item_id"
+                     " ORDER BY s.id DESC LIMIT 200")
+    return render_template("stock_movements.html", movements=rows)
 
 
 # ---------- Log integrasi ----------

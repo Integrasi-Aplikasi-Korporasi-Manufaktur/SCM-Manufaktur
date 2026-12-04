@@ -69,15 +69,22 @@ CREATE TABLE material_prices (
 CREATE TABLE production_requests (
   id             INT AUTO_INCREMENT PRIMARY KEY,
   order_id       VARCHAR(30) NOT NULL UNIQUE COMMENT 'ID pesanan CRM; UNIQUE = anti duplikat',
-  product_id     VARCHAR(20) NOT NULL,
-  quantity       INT NOT NULL,
   requested_date DATE NOT NULL,
   status         ENUM('RECEIVED','MATERIAL_SHORTAGE','MATERIAL_READY','PRODUCED','SHIPPED') NOT NULL DEFAULT 'RECEIVED',
-  shipped_qty    INT NULL,
+  shipped_qty    INT NULL COMMENT 'total unit semua produk',
   shipped_at     DATE NULL,
   shipment_no    VARCHAR(30) NULL UNIQUE,
   crm_notified   BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'callback SHIPPED sudah diterima CRM',
-  created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Satu pesanan CRM bisa berisi beberapa produk
+CREATE TABLE production_request_items (
+  production_request_id INT NOT NULL,
+  product_id            VARCHAR(20) NOT NULL,
+  quantity              INT NOT NULL,
+  PRIMARY KEY (production_request_id, product_id),
+  FOREIGN KEY (production_request_id) REFERENCES production_requests(id),
   FOREIGN KEY (product_id) REFERENCES products(id),
   CHECK (quantity > 0)
 );
@@ -206,14 +213,23 @@ CREATE TABLE overtime_logs (
 -- ---------- Komplain & log integrasi ----------
 
 CREATE TABLE quality_complaints (
-  id           INT AUTO_INCREMENT PRIMARY KEY,
-  complaint_id VARCHAR(30) NOT NULL UNIQUE COMMENT 'ID dari CRM; UNIQUE = anti duplikat',
-  order_id     VARCHAR(30) NOT NULL,
-  lot_no       VARCHAR(30) NULL COMMENT 'dari CRM, untuk menelusuri bahan & supplier',
-  description  TEXT NOT NULL,
-  status       ENUM('RECEIVED','INVESTIGATING','RESOLVED') NOT NULL DEFAULT 'RECEIVED',
-  created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (order_id) REFERENCES production_requests(order_id)
+  id                 INT AUTO_INCREMENT PRIMARY KEY,
+  complaint_id       VARCHAR(30) NOT NULL UNIQUE COMMENT 'ID dari CRM; UNIQUE = anti duplikat',
+  order_id           VARCHAR(30) NOT NULL,
+  lot_no             VARCHAR(50) NULL COMMENT 'dari CRM, untuk menelusuri bahan & supplier',
+  description        TEXT NOT NULL,
+  priority           VARCHAR(20) NULL,
+  status             ENUM('RECEIVED','INVESTIGATING','RESOLVED') NOT NULL DEFAULT 'RECEIVED',
+  decision           ENUM('DITOLAK','PENGGANTIAN','POTONGAN_HARGA') NULL COMMENT 'wajib saat RESOLVED',
+  note               VARCHAR(255) NULL COMMENT 'hasil investigasi, dibaca CRM',
+  supplier_id        VARCHAR(20) NULL COMMENT 'supplier penyebab (hasil penelusuran lot)',
+  resolved_on        DATE NULL COMMENT 'dipakai sebagai issued_on debit note supaya payload idempotent',
+  crm_notified       BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'status terakhir sudah diterima CRM',
+  debit_note_no      VARCHAR(30) NULL UNIQUE COMMENT 'dari Keuangan (POST /v1/vendor-debit-notes atau callback)',
+  debit_amount_minor BIGINT NULL,
+  created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id)    REFERENCES production_requests(order_id),
+  FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
 );
 
 CREATE TABLE integration_logs (

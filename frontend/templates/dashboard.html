@@ -32,41 +32,40 @@
     <div class="card">
       {% if orders %}
       <table class="table mb-0 align-middle">
-        <thead><tr><th>Order</th><th>Produk</th><th class="num">Qty</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Order</th><th>Produk × qty</th><th>Status</th><th></th></tr></thead>
         <tbody>
         {% for o in orders %}
           <tr>
             <td>{{ o.order_id }}</td>
-            <td>{{ o.product_id }}</td>
-            <td class="num">{{ o.quantity }}</td>
+            <td class="small" style="font-variant-numeric: tabular-nums">{{ o.products }}</td>
             <td>{{ m.status(o.status) }}</td>
             <td class="text-end">
               {% if o.status == 'MATERIAL_READY' %}
-                <form method="post" action="{{ url_for('web.finish_production', order_id=o.order_id) }}">
+                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.finish_production', order_id=o.order_id) }}">
                   <button class="btn btn-sm btn-primary">Produksi selesai</button>
-                </form>
+                </form>{% endif %}
               {% elif o.status == 'PRODUCED' %}
-                <form method="post" action="{{ url_for('web.ship_order', order_id=o.order_id) }}">
+                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.ship_order', order_id=o.order_id) }}">
                   <button class="btn btn-sm btn-primary">Kirim</button>
-                </form>
+                </form>{% endif %}
               {% elif o.status == 'SHIPPED' %}
                 <span class="text-secondary">{{ o.shipment_no }}</span>
                 {% if not o.crm_notified %}
-                <form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}" class="mt-1">
+                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}" class="mt-1">
                   <button class="btn btn-sm btn-outline-warning">Kirim ulang ke CRM</button>
-                </form>
+                </form>{% endif %}
                 {% endif %}
               {% elif o.pr_no %}
                 <a href="{{ url_for('web.purchase_request', pr_no=o.pr_no) }}">{{ o.pr_no }}</a>
               {% elif o.status == 'MATERIAL_SHORTAGE' %}
-                <form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">
+                {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">
                   <button class="btn btn-sm btn-primary">Buat PR</button>
-                </form>
+                </form>{% endif %}
               {% endif %}
               {% if o.cost_unsent %}
-                <form method="post" action="{{ url_for('web.send_production_cost', order_id=o.order_id) }}" class="mt-1">
+                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.send_production_cost', order_id=o.order_id) }}" class="mt-1">
                   <button class="btn btn-sm btn-outline-warning">Kirim ulang biaya ke Keuangan</button>
-                </form>
+                </form>{% endif %}
               {% endif %}
             </td>
           </tr>
