@@ -40,3 +40,10 @@ INSERT INTO material_prices (material_id, supplier_id, price_minor, effective_da
   ('MAT-007', 'SUP-001', 14000, '2026-11-01'),
   ('MAT-008', 'SUP-001', 30000, '2026-11-01'),
   ('MAT-009', 'SUP-003', 22000, '2026-11-01');
+
+-- Akun demo, password semuanya: panata123 (ganti sebelum dipakai di luar demo)
+-- admin = semua akses; pengadaan = PR/PO/tagihan; gudang = terima barang, produksi, kirim, lembur, SDM
+INSERT INTO users (username, password_hash, role, employee_id) VALUES
+  ('admin',     'scrypt:32768:8:1$rY04WNX3gEf0b1ok$cc6989a870a30805e24838db998388113bb440cbcbdf3736cfe8cf0fad1eb018444574ad2e9d57c2b28b83df1b8584e717f7c3735d032d5247bb2fafea528edc', 'ADMIN',       NULL),
+  ('pengadaan', 'scrypt:32768:8:1$rY04WNX3gEf0b1ok$cc6989a870a30805e24838db998388113bb440cbcbdf3736cfe8cf0fad1eb018444574ad2e9d57c2b28b83df1b8584e717f7c3735d032d5247bb2fafea528edc', 'PROCUREMENT', 'EMP-003'),
+  ('gudang',    'scrypt:32768:8:1$rY04WNX3gEf0b1ok$cc6989a870a30805e24838db998388113bb440cbcbdf3736cfe8cf0fad1eb018444574ad2e9d57c2b28b83df1b8584e717f7c3735d032d5247bb2fafea528edc', 'WAREHOUSE',   'EMP-004');

@@ -2,34 +2,40 @@
 
 /v1/scm/...          dipanggil CRM (dibaca app/services/scm_client.py di repo CRM-Manufaktur)
 /api/v1/external/... dipanggil Keuangan untuk callback (path ditetapkan di proposal-divisi/API-CONTRACT.md)
+/v1/operasional/...  dipanggil HRM (rekap lembur), setelah minta token di /oauth/token
 """
 import hmac
 import os
+import re
 import uuid
 from datetime import date
 
 import pymysql
 from flask import Blueprint, g, jsonify, request
 
-from backend import procurement
+from backend import procurement, workforce
 from backend.db import fetch_all, fetch_one, log_integration, transaction
 from backend.procurement import allocate, lock_needs
 
 bp = Blueprint("scm_api", __name__, url_prefix="/v1/scm")
 external = Blueprint("external_api", __name__, url_prefix="/api/v1/external")
+ops = Blueprint("ops_api", __name__, url_prefix="/v1/operasional")
+public = Blueprint("public_api", __name__)  # tanpa token: /oauth/token dan /health
 
 
 def error(status, code, message):
     return jsonify({"error": {"code": code, "message": message, "request_id": g.get("request_id")}}), status
 
 
+def _api_tokens():
+    # API_TOKENS="CRM:kunci-crm,FINANCE:kunci-keuangan" -> {"CRM": "kunci-crm", ...}
+    pairs = (pair.strip().partition(":") for pair in os.getenv("API_TOKENS", "").split(","))
+    return {partner: key for partner, _, key in pairs if key}
+
+
 def _partner_for(token):
-    # API_TOKENS="CRM:kunci-crm,FINANCE:kunci-keuangan" -> token menentukan siapa pemanggilnya
-    for pair in os.getenv("API_TOKENS", "").split(","):
-        partner, _, expected = pair.strip().partition(":")
-        if expected and hmac.compare_digest(token, expected):
-            return partner
-    return None
+    """Token menentukan siapa pemanggilnya."""
+    return next((p for p, key in _api_tokens().items() if hmac.compare_digest(token, key)), None)
 
 
 def authenticate():
@@ -50,7 +56,7 @@ def log_inbound(resp):
     return resp
 
 
-for _bp in (bp, external):
+for _bp in (bp, external, ops):
     _bp.before_request(authenticate)
     _bp.after_request(log_inbound)
 
@@ -195,3 +201,41 @@ def vendor_bill_status(bill_no):
     except LookupError as e:
         return error(404, "NOT_FOUND", str(e))
     return jsonify({"bill_no": bill_no, "status": body.get("status")})
+
+
+# ---------- Token & health untuk HRM ----------
+
+@public.post("/oauth/token")
+def oauth_token():
+    """HRM meminta token dengan {client_id, client_secret} sebelum memanggil SCM (OAUTH_BEARER di repo HRM).
+
+    shortcut: token yang diberikan = kunci partner itu di API_TOKENS (tidak kedaluwarsa); ganti dengan token
+    acak + tabel token kalau SCM dipakai di luar demo.
+    """
+    body = request.get_json(silent=True) or request.form
+    client_id, secret = str(body.get("client_id", "")), str(body.get("client_secret", ""))
+    for entry in os.getenv("OAUTH_CLIENTS", "").split(","):  # OAUTH_CLIENTS="HRM:hrm_kel12:rahasia"
+        partner, _, rest = entry.strip().partition(":")
+        expected_id, _, expected_secret = rest.partition(":")
+        if expected_secret and hmac.compare_digest(client_id, expected_id) and hmac.compare_digest(secret, expected_secret):
+            token = _api_tokens().get(partner)
+            if token:
+                return jsonify({"access_token": token, "token_type": "Bearer", "expires_in": 3600})
+    return jsonify({"error": {"code": "INVALID_CLIENT", "message": "client_id / client_secret salah"}}), 401
+
+
+@public.get("/health")
+def health():
+    return jsonify({"status": "ok", "service": "SCM Kelompok 8"})
+
+
+# ---------- Rekap lembur untuk HRM ----------
+
+@ops.get("/lembur")
+def overtime_recap():
+    if g.partner != "HRM":
+        return error(403, "FORBIDDEN", "Hanya HRM yang boleh membaca rekap lembur")
+    periode = request.args.get("periode", "")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", periode):
+        return error(422, "VALIDATION_ERROR", "periode wajib format YYYY-MM")
+    return jsonify({"periode": periode, "items": workforce.overtime_recap(periode)})

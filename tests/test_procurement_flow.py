@@ -10,12 +10,13 @@ import pathlib
 import pymysql
 import pytest
 
-from backend import procurement, production
+from backend import procurement, production, workforce
 from backend.app import create_app
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRM = {"Authorization": "Bearer test-crm"}
 FINANCE = {"Authorization": "Bearer test-finance"}
+HRM = {"Authorization": "Bearer test-hrm"}
 
 
 class FakeResp:
@@ -43,14 +44,23 @@ def client(monkeypatch):
     conn.close()
     monkeypatch.setenv("DB_NAME", "scm_panata_test")
     monkeypatch.setenv("SECRET_KEY", "test")
-    monkeypatch.setenv("API_TOKENS", "CRM:test-crm,FINANCE:test-finance")
-    return create_app().test_client()
+    monkeypatch.setenv("API_TOKENS", "CRM:test-crm,FINANCE:test-finance,HRM:test-hrm")
+    monkeypatch.setenv("OAUTH_CLIENTS", "HRM:hrm_kel12:rahasia-hrm-ke-scm")
+    client = create_app().test_client()
+    login(client, "admin")
+    return client
+
+
+def login(client, username):
+    return client.post("/login", data={"username": username, "password": "panata123"})
 
 
 @pytest.fixture
 def finance(monkeypatch):
     """Palsu Keuangan/HRM/CRM. finance['po'] / finance['crm'] mengatur respons PO dan callback SHIPPED."""
-    state = {"calls": [], "po": FakeResp(201, {"status": "RECEIVED"}), "crm": FakeResp(200, {"status": "SHIPPED"})}
+    state = {"calls": [], "po": FakeResp(201, {"status": "RECEIVED"}), "crm": FakeResp(200, {"status": "SHIPPED"}),
+             "cost": FakeResp(201, {"status": "POSTED"}),
+             "hrm": FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"})}
 
     def fake_send(partner, method, path, payload=None, idempotency_key=None):
         state["calls"].append((partner, path, payload, idempotency_key))
@@ -65,10 +75,15 @@ def finance(monkeypatch):
             return FakeResp(201, {"status": "MATCHED", "payable_minor": subtotal + subtotal * 11 // 100})
         if path.startswith("/v1/crm/orders/"):
             return state["crm"]
+        if path == "/v1/production-costs":
+            return state["cost"]
+        if path == "/api/v1/external/manpower-requests":
+            return state["hrm"]
         raise AssertionError(path)
 
     monkeypatch.setattr(procurement, "send", fake_send)
     monkeypatch.setattr(production, "send", fake_send)
+    monkeypatch.setattr(workforce, "send", fake_send)
     return state
 
 
@@ -173,7 +188,16 @@ def test_produksi_kirim_dan_callback_shipped(client, finance):
     r = client.post("/orders/ORD-7/ship", follow_redirects=True)
     assert "hanya pesanan PRODUCED" in r.text  # belum diproduksi
 
+    finance["cost"] = None  # Keuangan mati saat produksi selesai: biaya tetap tersimpan, bisa dikirim ulang
     client.post("/orders/ORD-7/produced")
+    assert "Kirim ulang biaya ke Keuangan" in client.get("/").text
+    finance["cost"] = FakeResp(409, {"error": {"code": "PRODUCTION_COST_EXISTS", "message": "sudah ada"}})
+    client.post("/orders/ORD-7/production-cost")  # 409 = Keuangan sudah punya, dianggap terkirim
+    partner, path, payload, key = finance["calls"][-1]
+    assert (path, key) == ("/v1/production-costs", "production-cost:ORD-7")
+    assert payload == {"order_code": "ORD-7", "amount_minor": 10 * (15000 + 9000 + 4000),
+                       "recorded_on": date.today().isoformat(), "currency": "IDR"}
+    assert "Kirim ulang biaya ke Keuangan" not in client.get("/").text
     assert db("SELECT stock, allocated_stock FROM raw_materials WHERE id = 'MAT-004'") ==         {"stock": 190, "allocated_stock": 0}
     assert db("SELECT finished_stock FROM products WHERE id = 'AIR-001'")["finished_stock"] == 30
     assert "produksi hanya untuk MATERIAL_READY" in client.post("/orders/ORD-7/produced", follow_redirects=True).text
@@ -195,3 +219,61 @@ def test_produksi_kirim_dan_callback_shipped(client, finance):
     assert db("SELECT crm_notified FROM production_requests WHERE order_id = 'ORD-7'")["crm_notified"] == 1
     assert "Kirim ulang ke CRM" not in client.get("/").text
     assert client.get("/v1/scm/production-requests/ORD-7", headers=CRM).json["status"] == "SHIPPED"
+
+
+def test_lembur_ditarik_hrm_dengan_token_oauth(client, finance):
+    for emp, day, hours in (("EMP-003", "2026-12-01", "3"), ("emp-003", "2026-12-02", "2.5"), ("EMP-004", "2026-11-30", "4")):
+        client.post("/workforce/overtime", data={"employee_code": emp, "work_date": day, "hours": hours,
+                                                 "note": f"Lembur {day}"})
+    r = client.post("/workforce/overtime", data={"employee_code": "EMP-003", "work_date": "2026-12-03",
+                                                 "hours": "13", "note": "x"}, follow_redirects=True)
+    assert "paling banyak 12" in r.text
+
+    # HRM: minta token dulu (OAUTH_BEARER di repo HRM), lalu tarik rekap
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "salah"}).status_code == 401
+    token = client.post("/oauth/token", json={"client_id": "hrm_kel12",
+                                              "client_secret": "rahasia-hrm-ke-scm"}).json["access_token"]
+    r = client.get("/v1/operasional/lembur?periode=2026-12", headers={"Authorization": f"Bearer {token}"})
+    assert r.json == {"periode": "2026-12", "items": [
+        {"periode": "2026-12", "kode_karyawan": "EMP-003", "total_jam_lembur": 5.5,
+         "catatan": "Lembur 2026-12-01; Lembur 2026-12-02"}]}
+    assert db("SELECT COUNT(*) AS n FROM overtime_logs WHERE pulled_by_hrm_at IS NOT NULL")["n"] == 2
+    assert client.get("/v1/operasional/lembur?periode=2026-13", headers=HRM).status_code == 422
+    assert client.get("/v1/operasional/lembur?periode=2026-12", headers=CRM).status_code == 403
+    assert client.get("/health").json["status"] == "ok"
+
+
+def test_permintaan_tenaga_kerja_ke_hrm(client, finance):
+    order(client)
+    form = {"department_code": "PRD", "position_title": "Operator Produksi Filter", "headcount": "3",
+            "reason": "Pesanan besar", "order_id": "ORD-001"}
+    finance["hrm"] = None  # HRM mati: permintaan tetap tersimpan
+    client.post("/workforce/manpower", data=form)
+    assert db("SELECT hrm_request_code FROM manpower_requests")["hrm_request_code"] is None
+    assert "Kirim ulang" in client.get("/workforce").text
+
+    finance["hrm"] = FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"})
+    client.post("/workforce/manpower/1/send")
+    partner, path, payload, key = finance["calls"][-1]
+    assert (partner, key) == ("HRM", "manpower-request:1")
+    assert payload["requester_system"] == "SCM" and payload["headcount"] == 3 and payload["department_code"] == "PRD"
+    assert payload["reason"] == "Pesanan besar (pesanan ORD-001)" and len(payload["period"]) == 7
+    assert db("SELECT hrm_request_code FROM manpower_requests")["hrm_request_code"] == "MR-2026-002"
+
+
+def test_login_dan_hak_akses(client, finance):
+    anon = client.application.test_client()
+    r = anon.get("/procurement")
+    assert r.status_code == 302 and "/login?next=/procurement" in r.headers["Location"]
+    assert "salah" in anon.post("/login", data={"username": "admin", "password": "x"}).text
+    r = anon.post("/login?next=//evil.example", data={"username": "gudang", "password": "panata123"})
+    assert r.headers["Location"] == "/"  # next ke situs lain diabaikan
+
+    order(client)  # gudang tidak boleh membuat PR, pengadaan boleh
+    r = anon.post("/orders/ORD-001/purchase-request", follow_redirects=True)
+    assert "tidak boleh" in r.text and db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 0
+    login(anon, "pengadaan")
+    anon.post("/orders/ORD-001/purchase-request")
+    assert db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 1
+    anon.post("/logout")
+    assert anon.get("/").status_code == 302

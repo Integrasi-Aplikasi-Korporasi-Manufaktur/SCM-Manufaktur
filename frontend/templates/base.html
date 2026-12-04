@@ -12,15 +12,21 @@
   </style>
 </head>
 <body class="bg-body-tertiary">
-  {% set nav = [('web.dashboard', 'Dashboard'), ('web.procurement_list', 'Pengadaan'), ('web.integration_logs', 'Log integrasi')] %}
+  {% set nav = [('web.dashboard', 'Dashboard'), ('web.procurement_list', 'Pengadaan'), ('web.workforce_page', 'Lembur & SDM'), ('web.integration_logs', 'Log integrasi')] %}
   <nav class="navbar navbar-expand bg-white border-bottom mb-4">
     <div class="container">
       <a class="navbar-brand fw-semibold" href="{{ url_for('web.dashboard') }}">SCM <span class="text-secondary fw-normal">PT Panata Jaya Mandiri</span></a>
-      <ul class="navbar-nav">
+      {% if session.user %}
+      <ul class="navbar-nav me-auto">
         {% for endpoint, label in nav %}
         <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if request.endpoint == endpoint }}" href="{{ url_for(endpoint) }}">{{ label }}</a></li>
         {% endfor %}
       </ul>
+      <form method="post" action="{{ url_for('web.logout') }}" class="d-flex align-items-center gap-2">
+        <span class="small">{{ session.user.username }} <span class="text-secondary">· {{ session.user.role }}</span></span>
+        <button class="btn btn-sm btn-outline-secondary">Keluar</button>
+      </form>
+      {% endif %}
     </div>
   </nav>
   <main class="container pb-5">

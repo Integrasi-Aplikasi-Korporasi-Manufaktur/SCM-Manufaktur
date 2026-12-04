@@ -63,6 +63,11 @@
                   <button class="btn btn-sm btn-primary">Buat PR</button>
                 </form>
               {% endif %}
+              {% if o.cost_unsent %}
+                <form method="post" action="{{ url_for('web.send_production_cost', order_id=o.order_id) }}" class="mt-1">
+                  <button class="btn btn-sm btn-outline-warning">Kirim ulang biaya ke Keuangan</button>
+                </form>
+              {% endif %}
             </td>
           </tr>
         {% endfor %}

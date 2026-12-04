@@ -170,29 +170,37 @@ CREATE TABLE stock_movements (
 CREATE TABLE production_costs (
   id                    INT AUTO_INCREMENT PRIMARY KEY,
   production_request_id INT NOT NULL UNIQUE,
-  amount_minor          BIGINT NOT NULL,
+  amount_minor          BIGINT NOT NULL COMMENT 'bahan sesuai BOM x harga terbaru',
+  recorded_on           DATE NOT NULL COMMENT 'tetap sama saat kirim ulang, supaya payload idempotent',
   sent_to_finance_at    TIMESTAMP NULL,
   FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
 );
 
+-- Permintaan tenaga kerja ke HRM (POST /api/v1/external/manpower-requests)
 CREATE TABLE manpower_requests (
-  id                    INT AUTO_INCREMENT PRIMARY KEY,
-  production_request_id INT NOT NULL,
-  operators_needed      INT NOT NULL,
-  require_k3            BOOLEAN NOT NULL DEFAULT TRUE,
-  status                ENUM('DRAFT','SENT','FULFILLED') NOT NULL DEFAULT 'DRAFT',
-  created_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
+  id               INT AUTO_INCREMENT PRIMARY KEY,
+  order_id         VARCHAR(30)  NULL COMMENT 'pesanan yang butuh tambahan orang (opsional)',
+  department_code  ENUM('PRD','SCM') NOT NULL COMMENT 'departemen di HRM: PRD produksi, SCM gudang',
+  position_title   VARCHAR(100) NOT NULL,
+  headcount        INT NOT NULL,
+  reason           VARCHAR(255) NOT NULL,
+  hrm_request_code VARCHAR(30)  NULL COMMENT 'request_code dari HRM; NULL = belum diterima HRM',
+  created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES production_requests(order_id),
+  CHECK (headcount > 0)
 );
 
+-- Lembur operasional; HRM menarik rekap per bulan lewat GET /v1/operasional/lembur
 CREATE TABLE overtime_logs (
-  id                    INT AUTO_INCREMENT PRIMARY KEY,
-  production_request_id INT NOT NULL,
-  employee_id           VARCHAR(20) NOT NULL,
-  work_date             DATE NOT NULL,
-  hours                 DECIMAL(4,1) NOT NULL,
-  sent_to_hrm_at        TIMESTAMP NULL,
-  FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
+  id               INT AUTO_INCREMENT PRIMARY KEY,
+  employee_id      VARCHAR(20)  NOT NULL COMMENT 'employee_code HRM (kode_karyawan)',
+  work_date        DATE NOT NULL,
+  hours            DECIMAL(4,1) NOT NULL,
+  note             VARCHAR(255) NOT NULL,
+  order_id         VARCHAR(30)  NULL,
+  pulled_by_hrm_at TIMESTAMP NULL COMMENT 'terakhir ditarik HRM',
+  FOREIGN KEY (order_id) REFERENCES production_requests(order_id),
+  CHECK (hours > 0 AND hours <= 12)
 );
 
 -- ---------- Komplain & log integrasi ----------

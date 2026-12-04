@@ -20,7 +20,9 @@ cmd /c "C:\xampp\mysql\bin\mysql.exe -u root < database\schema.sql"
 cmd /c "C:\xampp\mysql\bin\mysql.exe -u root < database\seed.sql"
 ```
 
-Jalankan di port 9001 (port bawaan `SCM_BASE_URL` di repo Keuangan), buka http://localhost:9001:
+Jalankan di port 9001 (port bawaan `SCM_BASE_URL` di repo Keuangan), buka http://localhost:9001.
+Akun demo (password `panata123`, dari `database/seed.sql`): `admin` (semua), `pengadaan` (PR, PO, tagihan),
+`gudang` (terima barang, produksi, kirim, lembur, SDM).
 
 ```powershell
 flask --app backend.app run --debug --port 9001
@@ -49,10 +51,14 @@ HRM sudah live di https://hrm-panata-jaya-mandiri.up.railway.app. Keuangan dijal
 5. **Terima barang**: stok bertambah, mutasi tercatat, GR dikirim ke Keuangan, pesanan yang menunggu otomatis
    jadi `MATERIAL_READY`.
 6. **Tagihan supplier** → Keuangan mencocokkan PO/GR/tagihan. Status bayar datang lewat callback.
-7. Dashboard → **Produksi selesai**: bahan keluar sesuai BOM, produk jadi bertambah → `PRODUCED`.
+7. Dashboard → **Produksi selesai**: bahan keluar sesuai BOM, produk jadi bertambah → `PRODUCED`. Biaya bahan
+   dikirim ke Keuangan sebagai HPP (`POST /v1/production-costs`).
 8. **Kirim**: produk jadi keluar, nomor `SHP-xxxx` → `SHIPPED`, lalu SCM memberi tahu CRM
    (`PATCH /v1/crm/orders/{order_id}/status`) dan CRM meminta invoice ke Keuangan. Kalau CRM mati, muncul
    tombol **Kirim ulang ke CRM**.
+
+Halaman **Lembur & SDM**: catat lembur (HRM menariknya per bulan untuk payroll) dan kirim permintaan tenaga
+kerja ke HRM. Saat demo, HRM perlu mengisi alamat SCM (ngrok) di konfigurasi partner `scm` mereka.
 
 ## Struktur
 
@@ -62,10 +68,11 @@ backend/
   db.py               koneksi MySQL, transaction(), log_integration()
   bom.py              hitung kebutuhan bahan (Tabel 2.1 proposal)
   procurement.py      alur PR → PO → GR → tagihan
-  production.py       produksi selesai, pengiriman, callback SHIPPED ke CRM
+  production.py       produksi selesai + biaya ke Keuangan, pengiriman, callback SHIPPED ke CRM
+  workforce.py        lembur (ditarik HRM) dan permintaan tenaga kerja ke HRM
   integrations.py     send(): panggil CRM/HRM/Keuangan (OAuth, Idempotency-Key) + catat log
-  routes/scm_api.py   /v1/scm/* untuk CRM, /api/v1/external/* untuk callback Keuangan
-  routes/web.py       halaman untuk petugas SCM
+  routes/scm_api.py   /v1/scm/* untuk CRM, /api/v1/external/* untuk Keuangan, /v1/operasional/* + /oauth/token untuk HRM
+  routes/web.py       halaman petugas SCM, login + hak akses per role
 frontend/templates    Jinja + Bootstrap
 database/             schema.sql, seed.sql
 docs/api-contract.md  kontrak API, disesuaikan dengan repo kelompok lain
@@ -76,13 +83,11 @@ tests/
 
 Sudah: skema 19 tabel, data simulasi 4 kategori filter + BOM, katalog produk, pesanan dari CRM + hitung BOM +
 alokasi stok, komplain kualitas, alur pengadaan lengkap ke Keuangan, petugas pengadaan dari HRM, callback status
-tagihan, produksi + pengiriman + callback SHIPPED ke CRM, log integrasi, auth per modul, anti-duplikat, dashboard stok.
+tagihan, produksi + biaya ke Keuangan, pengiriman + callback SHIPPED ke CRM, lembur & permintaan tenaga kerja
+ke HRM, login + role, log integrasi, auth per modul, anti-duplikat, dashboard stok.
 
 Belum (detail endpoint di `docs/api-contract.md`):
 
-- [ ] Biaya produksi per pesanan ke Keuangan (`POST /v1/production-costs`)
-- [ ] Endpoint lembur yang ditarik HRM (`GET /v1/operasional/lembur`) + permintaan tenaga kerja ke HRM
-- [ ] Login / logout + hak akses (tabel `users` sudah ada). Halaman web sekarang terbuka tanpa login
 - [ ] Master data CRUD: supplier, bahan, produk, BOM
 - [ ] Koleksi Postman
 
