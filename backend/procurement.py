@@ -201,7 +201,7 @@ def remaining_budget(cost_center=None, period=None):
     """GET /v1/budgets/{cost_center}/remaining?period=YYYY-MM ke Keuangan.
     Kembalikan (remaining_minor | None, pesan). None = Keuangan tak terjangkau atau budget tak ditemukan;
     pemanggil tetap boleh lanjut karena POST /v1/purchase-orders adalah keputusan final Keuangan."""
-    cc = cost_center or os.getenv("FINANCE_COST_CENTER", "PRD-01")
+    cc = cost_center or os.getenv("FINANCE_COST_CENTER", "CC-200")
     path = f"/v1/budgets/{quote(cc, safe='')}/remaining"
     if period:
         path += f"?period={period}"
@@ -239,7 +239,7 @@ def send_po_to_finance(po_no):
         raise FlowError(f"PO berstatus {po['status']}, tidak perlu dikirim lagi")
     payload = {
         "po_code": po_no, "supplier_code": po["supplier_id"],
-        "cost_center": os.getenv("FINANCE_COST_CENTER", "PRD-01"),
+        "cost_center": os.getenv("FINANCE_COST_CENTER", "CC-200"),
         "period": po["created_at"][:7],  # dari tanggal PO, supaya payload kiriman ulang selalu sama
         "items": _po_items(po["id"]), "currency": "IDR",
     }

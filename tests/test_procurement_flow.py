@@ -63,8 +63,8 @@ def finance(monkeypatch):
              "hrm": FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"}),
              "complaint": FakeResp(200, {"status": "IN_PROGRESS"}),
              "debit": FakeResp(201, {"debit_note_no": "VDN-001", "status": "ISSUED", "amount_minor": 340000}),
-             "budget": FakeResp(200, {"cost_center": "PRD-01", "period": "2026-12", "remaining_minor": 250000000}),
-             "budget_report": FakeResp(200, {"budgets": {"PRD-01": 250000000, "WH-01": 3500000}}),
+             "budget": FakeResp(200, {"cost_center": "CC-200", "period": "2026-12", "remaining_minor": 250000000}),
+             "budget_report": FakeResp(200, {"budgets": {"CC-200": 250000000, "WH-01": 3500000}}),
              "manpower_list": FakeResp(200, {"total": 1, "items": [{"request_code": "MR-2026-002",
                 "finance_budget_status": "APPROVED", "hiring_status": "OPEN"}]})}
 
@@ -145,9 +145,9 @@ def test_alur_pengadaan_lengkap(client, finance):
     _, path, payload, key = next(c for c in finance["calls"] if c[1] == "/v1/purchase-orders")
     assert key == "purchase-order:PO-0001" and payload["currency"] == "IDR"
     assert payload["items"] == [{"item_code": "MAT-001", "qty": 60, "unit_price_minor": 12000}]
-    assert any(c[0] == "FINANCE" and c[1].startswith("/v1/budgets/PRD-01/remaining") and "period=" in c[1]
+    assert any(c[0] == "FINANCE" and c[1].startswith("/v1/budgets/CC-200/remaining") and "period=" in c[1]
                for c in finance["calls"])  # sisa anggaran dibaca sebelum PO dikirim
-    assert "sisa anggaran PRD-01" in po["finance_note"] and "total PO 720000 minor" in po["finance_note"]
+    assert "sisa anggaran CC-200" in po["finance_note"] and "total PO 720000 minor" in po["finance_note"]
     home = client.get("/").text
     assert "Sisa anggaran Keuangan" in home and "250000000" in home  # GET /v1/reports/budget tampil di dashboard
     assert "Catat penerimaan" in client.get("/purchase-orders/PO-0001").text
