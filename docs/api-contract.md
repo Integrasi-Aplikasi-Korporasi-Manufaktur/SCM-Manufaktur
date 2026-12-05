@@ -49,7 +49,7 @@ jadi jalankan SCM di port 9001) dan CRM mengisi `SCM_NGROK_URL`.
 Contoh PO yang dikirim (demo 100 filter oli):
 
 ```json
-{"po_code": "PO-0001", "supplier_code": "SUP-001", "cost_center": "PRD-01", "period": "2026-12",
+{"po_code": "PO-0001", "supplier_code": "SUP-001", "cost_center": "CC-200", "period": "2026-12",
  "items": [{"item_code": "MAT-001", "qty": 60, "unit_price_minor": 12000}], "currency": "IDR"}
 ```
 
@@ -69,4 +69,4 @@ Contoh PO yang dikirim (demo 100 filter oli):
 
 ## Item terbuka
 
-- Cost center SCM di Keuangan: `PRD-01` (ada di seed Keuangan). HRM memakai `CC-100`…`CC-500`. Belum disamakan.
+- Cost center produksi kanonik: `CC-200` (sama di SCM, Keuangan, dan HRM untuk departemen produksi).

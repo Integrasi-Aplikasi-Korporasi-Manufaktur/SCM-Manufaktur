@@ -20,6 +20,11 @@ cmd /c "C:\xampp\mysql\bin\mysql.exe -u root < database\schema.sql"
 cmd /c "C:\xampp\mysql\bin\mysql.exe -u root < database\seed.sql"
 ```
 
+Database lama yang dibuat sebelum kolom sinkron status manpower
+(`hrm_finance_budget_status`, `hrm_hiring_status`) ada: tambah kolomnya dengan
+`python database/migrate.py` (idempotent, aman diulang). Database baru dari
+`schema.sql` di atas sudah memuat kedua kolom itu.
+
 Jalankan di port 9001 (port bawaan `SCM_BASE_URL` di repo Keuangan), buka http://localhost:9001.
 Akun demo (password `panata123`, dari `database/seed.sql`): `admin` (semua), `pengadaan` (PR, PO, tagihan),
 `gudang` (terima barang, produksi, kirim, lembur, SDM).

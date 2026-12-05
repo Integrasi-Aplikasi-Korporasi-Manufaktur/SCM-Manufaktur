@@ -8,6 +8,7 @@
      Keuangan memanggil balik POST /api/v1/external/vendor-debit-notes/{debit_note_no}.
 """
 from urllib.parse import quote
+import pymysql
 
 from backend.db import fetch_all, fetch_one, transaction
 from backend.integrations import error_message, ok, send
@@ -103,6 +104,11 @@ def request_debit_note(complaint_id):
     try:
         body = resp.json()
         save_debit_note(c["id"], body["debit_note_no"], body["amount_minor"])
+    except pymysql.err.IntegrityError:
+        fresh = get(complaint_id)
+        if fresh and fresh["debit_note_no"] == body.get("debit_note_no"):
+            return True, f"debit note {body['debit_note_no']} terbit"
+        return False, "Debit note sudah tercatat di komplain lain (callback Keuangan masuk duluan)"
     except (ValueError, KeyError, TypeError):
         return False, "Respons Keuangan tidak berisi debit_note_no"
     return True, f"debit note {body['debit_note_no']} terbit"
@@ -118,7 +124,7 @@ def debit_note_callback(debit_note_no, lot_no, supplier_code, amount_minor):
     """Callback Keuangan. Body tidak membawa complaint_id, jadi dicocokkan lewat nomor lalu lot + supplier."""
     c = fetch_one("SELECT id FROM quality_complaints WHERE debit_note_no = %s", (debit_note_no,)) or fetch_one(
         "SELECT id FROM quality_complaints WHERE debit_note_no IS NULL AND supplier_id = %s"
-        " AND COALESCE(lot_no, order_id) = %s ORDER BY id LIMIT 1", (supplier_code, lot_no))
+        " AND COALESCE(lot_no, order_id) = %s ORDER BY id DESC LIMIT 1", (supplier_code, lot_no))
     if not c:
         raise LookupError(f"Tidak ada komplain untuk debit note {debit_note_no}")
     save_debit_note(c["id"], debit_note_no, amount_minor)
