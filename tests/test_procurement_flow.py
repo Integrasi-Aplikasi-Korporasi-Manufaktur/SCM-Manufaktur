@@ -62,12 +62,15 @@ def finance(monkeypatch):
              "cost": FakeResp(201, {"status": "POSTED"}),
              "hrm": FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"}),
              "complaint": FakeResp(200, {"status": "IN_PROGRESS"}),
-             "debit": FakeResp(201, {"debit_note_no": "VDN-001", "status": "ISSUED", "amount_minor": 340000})}
+             "debit": FakeResp(201, {"debit_note_no": "VDN-001", "status": "ISSUED", "amount_minor": 340000}),
+             "budget": FakeResp(200, {"cost_center": "PRD-01", "period": "2026-12", "remaining_minor": 250000000})}
 
     def fake_send(partner, method, path, payload=None, idempotency_key=None):
         state["calls"].append((partner, path, payload, idempotency_key))
         if path.startswith("/api/v1/external/employees"):
             return FakeResp(200, {"items": [{"employee_code": "EMP-003", "full_name": "Operator Gudang"}]})
+        if path.startswith("/v1/budgets/"):
+            return state["budget"]
         if path == "/v1/purchase-orders":
             return state["po"]
         if path == "/v1/goods-receipts":
@@ -117,6 +120,8 @@ def test_alur_pengadaan_lengkap(client, finance):
     assert r.status_code == 201 and r.json["status"] == "MATERIAL_SHORTAGE"
     assert r.json["production_request_id"] == "ORD-001"  # CRM menyimpan ini untuk GET status
     assert order(client).status_code == 200  # kiriman ulang tidak membuat pesanan ganda
+    conflict = order(client, qty=101)  # order_id sama, payload beda
+    assert conflict.status_code == 409 and conflict.json["error"]["code"] == "IDEMPOTENCY_CONFLICT"
 
     client.post("/orders/ORD-001/purchase-request")
     assert db("SELECT qty FROM purchase_request_details WHERE material_id = 'MAT-001'")["qty"] == 60
@@ -133,6 +138,9 @@ def test_alur_pengadaan_lengkap(client, finance):
     _, path, payload, key = next(c for c in finance["calls"] if c[1] == "/v1/purchase-orders")
     assert key == "purchase-order:PO-0001" and payload["currency"] == "IDR"
     assert payload["items"] == [{"item_code": "MAT-001", "qty": 60, "unit_price_minor": 12000}]
+    assert any(c[0] == "FINANCE" and c[1].startswith("/v1/budgets/PRD-01/remaining") and "period=" in c[1]
+               for c in finance["calls"])  # sisa anggaran dibaca sebelum PO dikirim
+    assert "sisa anggaran PRD-01" in po["finance_note"] and "total PO 720000 minor" in po["finance_note"]
     assert "Catat penerimaan" in client.get("/purchase-orders/PO-0001").text
 
     r = client.post("/purchase-orders/PO-0001/receive", data={"qty_MAT-001": "61", "received_at": "2026-12-05"},
@@ -171,6 +179,7 @@ def test_anggaran_ditolak_dan_keuangan_mati(client, finance):
     client.post("/purchase-requests/PR-0001/officer", data={"employee_code": "emp-003"})
 
     finance["po"] = None  # Keuangan tidak bisa dihubungi
+    finance["budget"] = FakeResp(404, {"error": {"code": "BUDGET_NOT_FOUND", "message": "Budget tidak ada"}})  # gagal budget-read tidak menghalangi PO
     client.post("/purchase-requests/PR-0001/purchase-orders")
     assert db("SELECT status FROM purchase_orders WHERE po_no = 'PO-0001'")["status"] == "PENDING_BUDGET"
 
@@ -285,7 +294,7 @@ def test_permintaan_tenaga_kerja_ke_hrm(client, finance):
     finance["hrm"] = FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"})
     client.post("/workforce/manpower/1/send")
     partner, path, payload, key = finance["calls"][-1]
-    assert (partner, key) == ("HRM", "manpower-request:1")
+    assert (partner, key) == ("HRM", "manpower-request:SCM-MR-0001")
     assert payload["requester_system"] == "SCM" and payload["headcount"] == 3 and payload["department_code"] == "PRD"
     assert payload["reason"] == "Pesanan besar (pesanan ORD-001)" and len(payload["period"]) == 7
     assert db("SELECT hrm_request_code FROM manpower_requests")["hrm_request_code"] == "MR-2026-002"
@@ -316,6 +325,10 @@ def test_komplain_telusur_lot_dan_debit_note(client, finance):
     complaint = {"complaint_id": "CMP-001", "order_id": "ORD-5", "lot_no": "LOT-" + "X" * 46,
                  "description": "Seal bocor", "priority": "HIGH"}
     assert client.post("/v1/scm/quality-complaints", headers=CRM, json=complaint).status_code == 201
+    assert client.post("/v1/scm/quality-complaints", headers=CRM, json=complaint).status_code == 200  # identik
+    conflict = client.post("/v1/scm/quality-complaints", headers=CRM,
+                           json={**complaint, "description": "Beda isi"})
+    assert conflict.status_code == 409 and conflict.json["error"]["code"] == "IDEMPOTENCY_CONFLICT"
     assert "MAT-006" in client.get("/complaints/CMP-001").text  # bahan yang dipakai pesanan ini
 
     r = client.post("/complaints/CMP-001/status", data={"status": "RESOLVED"}, follow_redirects=True)

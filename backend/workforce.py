@@ -70,7 +70,7 @@ def send_manpower_request(request_id):
         "requester_system": "SCM", "department_code": req["department_code"],
         "position_title": req["position_title"], "headcount": req["headcount"],
         "period": req["created_at"][:7], "reason": reason,
-    }, idempotency_key=f"manpower-request:{request_id}")  # HRM membalas respons lama kalau dikirim ulang
+    }, idempotency_key=f"manpower-request:SCM-MR-{request_id:04d}")  # kode stabil milik SCM; HRM membalas respons lama kalau dikirim ulang
     if not ok(resp):
         return False, f"HRM belum menerima ({error_message(resp)}). Kirim ulang dari halaman ini."
     try:

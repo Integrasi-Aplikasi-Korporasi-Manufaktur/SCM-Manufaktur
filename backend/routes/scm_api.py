@@ -122,7 +122,13 @@ def create_production_request():
     if not isinstance(order_id, str) or not 0 < len(order_id) <= 30:
         return error(422, "VALIDATION_ERROR", "order_id wajib (string, maks 30 karakter)")
     existing = _order_json(order_id)
-    if existing:  # kiriman ulang dengan order_id sama tidak membuat pesanan ganda
+    if existing:  # kiriman ulang: payload sama -> respons lama; payload beda -> 409 (Idempotency-Key CRM)
+        items, problem = _parse_items(body)
+        stored = existing["items"]  # sudah terurut product_id dari _order_json
+        if problem or sorted(items or [], key=lambda r: r["product_id"]) != stored or (
+                body.get("requested_date") not in (None, str(existing["requested_date"]))):
+            return error(409, "IDEMPOTENCY_CONFLICT",
+                         f"order_id {order_id} sudah dipakai dengan payload berbeda")
         return jsonify(existing), 200
     items, problem = _parse_items(body)
     if problem:
@@ -176,7 +182,12 @@ def create_quality_complaint():
         return error(422, "VALIDATION_ERROR", "priority harus string, maks 20 karakter")
 
     existing = fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s", (complaint_id,))
-    if existing:
+    if existing:  # kiriman ulang: payload sama -> respons lama; payload beda -> 409 (Idempotency-Key CRM)
+        incoming = {"order_id": order_id, "lot_no": lot_no,
+                    "description": description.strip(), "priority": priority}
+        if incoming != {k: existing[k] for k in incoming}:
+            return error(409, "IDEMPOTENCY_CONFLICT",
+                         f"complaint_id {complaint_id} sudah dipakai dengan payload berbeda")
         return jsonify(existing), 200
     if not fetch_one("SELECT 1 FROM production_requests WHERE order_id = %s", (order_id,)):
         return error(422, "VALIDATION_ERROR", f"order_id {order_id} tidak dikenal SCM")
