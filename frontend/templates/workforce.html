@@ -120,6 +120,12 @@
             <td class="num">{{ r.headcount }}</td>
             <td>
               {% if r.hrm_request_code %}{{ r.hrm_request_code }}
+                <span class="text-secondary small d-block">{{ r.hrm_finance_budget_status or 'anggaran ?' }} / {{ r.hrm_hiring_status or 'hiring ?' }}</span>
+                {% if can('WAREHOUSE') %}
+                <form method="post" action="{{ url_for('web.sync_manpower_request', request_id=r.id) }}" class="mt-1">
+                  <button class="btn btn-sm btn-outline-secondary">Sinkron status</button>
+                </form>
+                {% endif %}
               {% elif can('WAREHOUSE') %}
               <form method="post" action="{{ url_for('web.send_manpower_request', request_id=r.id) }}">
                 <button class="btn btn-sm btn-outline-warning">Kirim ulang</button>

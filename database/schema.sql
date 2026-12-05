@@ -192,6 +192,8 @@ CREATE TABLE manpower_requests (
   headcount        INT NOT NULL,
   reason           VARCHAR(255) NOT NULL,
   hrm_request_code VARCHAR(30)  NULL COMMENT 'request_code dari HRM; NULL = belum diterima HRM',
+  hrm_finance_budget_status VARCHAR(30) NULL COMMENT 'finance_budget_status dari HRM; NULL = belum disinkron',
+  hrm_hiring_status         VARCHAR(30) NULL COMMENT 'hiring_status dari HRM; NULL = belum disinkron',
   created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (order_id) REFERENCES production_requests(order_id),
   CHECK (headcount > 0)

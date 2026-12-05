@@ -80,3 +80,30 @@ def send_manpower_request(request_id):
     with transaction() as cur:
         cur.execute("UPDATE manpower_requests SET hrm_request_code = %s WHERE id = %s", (code, request_id))
     return True, f"tercatat di HRM sebagai {code}"
+
+
+def sync_manpower_request(request_id):
+    """GET /api/v1/external/manpower-requests ke HRM; cocokkan hrm_request_code, simpan status anggaran + hiring."""
+    req = fetch_one("SELECT * FROM manpower_requests WHERE id = %s", (request_id,))
+    if not req:
+        raise LookupError(f"Permintaan {request_id} tidak ditemukan")
+    code = req["hrm_request_code"]
+    if not code:
+        return False, "belum diterima HRM; kirim dulu"
+    resp = send("HRM", "GET", "/api/v1/external/manpower-requests")
+    if not ok(resp):
+        return False, f"status HRM belum bisa dibaca ({error_message(resp)})"
+    try:
+        data = resp.json()
+        items = data.get("items") or [] if isinstance(data, dict) else data
+    except (ValueError, TypeError):
+        return False, "Respons HRM tidak berisi items"
+    row = next((i for i in items if isinstance(i, dict) and str(i.get("request_code")) == code), None)
+    if row is None:
+        return False, f"{code} tidak ditemukan di HRM"
+    budget = str(row.get("finance_budget_status") or "")[:30] or None
+    hiring = str(row.get("hiring_status") or "")[:30] or None
+    with transaction() as cur:
+        cur.execute("UPDATE manpower_requests SET hrm_finance_budget_status = %s, hrm_hiring_status = %s"
+                    " WHERE id = %s", (budget, hiring, request_id))
+    return True, f"status HRM {code}: anggaran {budget or '-'}, hiring {hiring or '-'}"
