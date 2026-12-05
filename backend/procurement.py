@@ -75,7 +75,8 @@ def allocate_waiting_orders(cur):
         needs = lock_needs(cur, order_items(cur, order["id"]))
         if all(n["shortage"] == 0 for n in needs):
             allocate(cur, needs)
-            cur.execute("UPDATE production_requests SET status = 'MATERIAL_READY' WHERE id = %s", (order["id"],))
+            cur.execute("UPDATE production_requests SET status = 'MATERIAL_READY', crm_notified = FALSE WHERE id = %s",
+                        (order["id"],))
             ready.append(order["order_id"])
     return ready
 

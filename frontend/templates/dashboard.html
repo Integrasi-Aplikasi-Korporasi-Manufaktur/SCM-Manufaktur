@@ -50,17 +50,17 @@
                 </form>{% endif %}
               {% elif o.status == 'SHIPPED' %}
                 <span class="text-secondary">{{ o.shipment_no }}</span>
-                {% if not o.crm_notified %}
-                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}" class="mt-1">
-                  <button class="btn btn-sm btn-outline-warning">Kirim ulang ke CRM</button>
-                </form>{% endif %}
-                {% endif %}
               {% elif o.pr_no %}
                 <a href="{{ url_for('web.purchase_request', pr_no=o.pr_no) }}">{{ o.pr_no }}</a>
               {% elif o.status == 'MATERIAL_SHORTAGE' %}
                 {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">
                   <button class="btn btn-sm btn-primary">Buat PR</button>
                 </form>{% endif %}
+              {% endif %}
+              {% if o.status in ('MATERIAL_READY', 'PRODUCED', 'SHIPPED') and not o.crm_notified and can('WAREHOUSE') %}
+                <form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}" class="mt-1">
+                  <button class="btn btn-sm btn-outline-warning">Kirim status ke CRM</button>
+                </form>
               {% endif %}
               {% if o.cost_unsent %}
                 {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.send_production_cost', order_id=o.order_id) }}" class="mt-1">

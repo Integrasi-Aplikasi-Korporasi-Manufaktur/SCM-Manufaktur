@@ -50,13 +50,13 @@ HRM sudah live di https://hrm-panata-jaya-mandiri.up.railway.app. Keuangan dijal
    atau menolak (`BUDGET_INSUFFICIENT`) → `BUDGET_REJECTED`. Kalau Keuangan mati, PO tetap `PENDING_BUDGET`
    dan bisa dikirim ulang (aman, tidak dobel).
 5. **Terima barang**: stok bertambah, mutasi tercatat, GR dikirim ke Keuangan, pesanan yang menunggu otomatis
-   jadi `MATERIAL_READY`.
+   jadi `MATERIAL_READY` dan statusnya dikirim ke CRM.
 6. **Tagihan supplier** → Keuangan mencocokkan PO/GR/tagihan. Status bayar datang lewat callback.
 7. Dashboard → **Produksi selesai**: bahan keluar sesuai BOM, produk jadi bertambah → `PRODUCED`. Biaya bahan
-   dikirim ke Keuangan sebagai HPP (`POST /v1/production-costs`).
+   dikirim ke Keuangan sebagai HPP (`POST /v1/production-costs`), status `PRODUCED` dikirim ke CRM.
 8. **Kirim**: produk jadi keluar, nomor `SHP-xxxx` → `SHIPPED`, lalu SCM memberi tahu CRM
    (`PATCH /v1/crm/orders/{order_id}/status`) dan CRM meminta invoice ke Keuangan. Kalau CRM mati, muncul
-   tombol **Kirim ulang ke CRM**.
+   tombol **Kirim status ke CRM** (berlaku untuk semua status yang dikirim ke CRM).
 
 Halaman **Komplain**: komplain kualitas dari CRM. Penelusuran lot menampilkan bahan yang dipakai pesanan dan
 supplier asalnya (dari GR). Petugas gudang memajukan status `INVESTIGATING` → `RESOLVED` dengan keputusan

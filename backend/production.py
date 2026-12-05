@@ -5,7 +5,10 @@
   PRODUCED       -> kirim: produk jadi keluar -> SHIPPED -> callback ke CRM
                     (PATCH /v1/crm/orders/{order_id}/status; CRM lalu meminta invoice ke Keuangan)
 
-Status lain (MATERIAL_READY, PRODUCED) tidak di-push: CRM membacanya lewat GET /v1/scm/production-requests/{id}.
+Setiap status MATERIAL_READY, PRODUCED, SHIPPED dikirim ke CRM (PATCH /v1/crm/orders/{order_id}/status).
+Pengecualian: pesanan yang langsung MATERIAL_READY saat masuk tidak di-callback, karena CRM masih di tengah
+request POST-nya (callback di situ bisa saling menunggu); CRM melihatnya di respons POST / lewat GET, atau
+petugas menekan "Kirim status ke CRM" di dashboard.
 """
 from datetime import date
 from urllib.parse import quote
@@ -31,7 +34,7 @@ def _movement(cur, item_type, item_id, direction, qty, ref_type, ref_no, employe
 def finish_production(order_id, employee_id=None):
     """Catat pemakaian bahan sesuai BOM, tambah stok produk jadi, lalu kirim biaya ke Keuangan.
 
-    Kembalikan (biaya, (Keuangan menerima?, pesan))."""
+    Kembalikan (biaya, (Keuangan menerima?, pesan), (CRM menerima?, pesan))."""
     with transaction() as cur:
         order = _lock_order(cur, order_id)
         if order["status"] != "MATERIAL_READY":
@@ -48,7 +51,7 @@ def finish_production(order_id, employee_id=None):
             cur.execute("UPDATE products SET finished_stock = finished_stock + %s WHERE id = %s",
                         (item["quantity"], item["product_id"]))
             _movement(cur, "PRODUCT", item["product_id"], "IN", item["quantity"], "PRODUCTION", order_id, employee_id)
-        cur.execute("UPDATE production_requests SET status = 'PRODUCED' WHERE id = %s", (order["id"],))
+        cur.execute("UPDATE production_requests SET status = 'PRODUCED', crm_notified = FALSE WHERE id = %s", (order["id"],))
         # biaya = bahan sesuai BOM x harga terbaru tiap bahan, untuk semua produk pesanan
         cur.execute("SELECT ROUND(SUM(b.qty_per_unit * i.quantity * (SELECT p.price_minor FROM material_prices p"
                     "  WHERE p.material_id = b.material_id ORDER BY p.effective_date DESC, p.id DESC LIMIT 1)))"
@@ -57,7 +60,7 @@ def finish_production(order_id, employee_id=None):
         amount = int(cur.fetchone()["amount"] or 0)
         cur.execute("INSERT INTO production_costs (production_request_id, amount_minor, recorded_on)"
                     " VALUES (%s, %s, %s)", (order["id"], amount, date.today()))
-    return amount, send_cost_to_finance(order_id)
+    return amount, send_cost_to_finance(order_id), notify_crm(order_id)
 
 
 def send_cost_to_finance(order_id):
@@ -96,24 +99,30 @@ def ship_order(order_id, shipped_at=None, employee_id=None):
                 raise FlowError(f"Stok produk jadi {item['product_id']} tidak cukup untuk dikirim")
             _movement(cur, "PRODUCT", item["product_id"], "OUT", item["quantity"], "SHIPMENT", shipment_no, employee_id)
         cur.execute("UPDATE production_requests SET status = 'SHIPPED', shipped_qty = %s, shipped_at = %s,"
-                    " shipment_no = %s WHERE id = %s",
+                    " shipment_no = %s, crm_notified = FALSE WHERE id = %s",
                     (sum(i["quantity"] for i in items), shipped_at, shipment_no, order["id"]))
-    return shipment_no, notify_crm_shipped(order_id)
+    return shipment_no, notify_crm(order_id)
 
 
-def notify_crm_shipped(order_id):
-    """Callback SHIPPED ke CRM. Aman diulang: CRM mengabaikan status yang sama. Kembalikan (berhasil?, pesan)."""
+def notify_crm(order_id):
+    """Kirim status pesanan sekarang (MATERIAL_READY / PRODUCED / SHIPPED) ke CRM.
+
+    Aman diulang: CRM mengabaikan status yang sama dan menerima status yang melompat. Kembalikan (berhasil?, pesan)."""
     order = fetch_one("SELECT id, status, shipped_qty, shipped_at, shipment_no FROM production_requests"
                       " WHERE order_id = %s", (order_id,))
     if not order:
         raise LookupError(f"Pesanan {order_id} tidak ditemukan")
-    if order["status"] != "SHIPPED":
-        raise FlowError("Pesanan belum dikirim")
-    payload = {"order_id": order_id, "status": "SHIPPED", "shipped_qty": order["shipped_qty"],
-               "shipped_at": order["shipped_at"], "shipment_no": order["shipment_no"]}
+    if order["status"] not in ("MATERIAL_READY", "PRODUCED", "SHIPPED"):
+        raise FlowError(f"Status {order['status']} tidak dikirim ke CRM")
+    payload = {"order_id": order_id, "status": order["status"]}
+    if order["status"] == "SHIPPED":
+        payload.update(shipped_qty=order["shipped_qty"], shipped_at=order["shipped_at"], shipment_no=order["shipment_no"])
     resp = send("CRM", "PATCH", f"/v1/crm/orders/{quote(order_id, safe='')}/status", payload)
     if not ok(resp):
         return False, f"CRM belum menerima ({error_message(resp)}). CRM tetap bisa membaca status lewat GET."
     with transaction() as cur:
-        cur.execute("UPDATE production_requests SET crm_notified = TRUE WHERE id = %s", (order["id"],))
-    return True, "CRM menerima status SHIPPED dan akan meminta invoice ke Keuangan"
+        cur.execute("UPDATE production_requests SET crm_notified = TRUE WHERE id = %s AND status = %s",
+                    (order["id"], order["status"]))
+    if order["status"] == "SHIPPED":
+        return True, "CRM menerima status SHIPPED dan akan meminta invoice ke Keuangan"
+    return True, f"CRM menerima status {order['status']}"

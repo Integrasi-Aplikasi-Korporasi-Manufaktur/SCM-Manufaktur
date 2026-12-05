@@ -142,6 +142,8 @@ def test_alur_pengadaan_lengkap(client, finance):
     material = db("SELECT stock, allocated_stock FROM raw_materials WHERE id = 'MAT-001'")
     assert (material["stock"], material["allocated_stock"]) == (120, 100)  # Tabel 3.5 langkah 5
     assert db("SELECT status FROM production_requests WHERE order_id = 'ORD-001'")["status"] == "MATERIAL_READY"
+    # status bahan siap ikut dikirim ke CRM
+    assert ("CRM", "/v1/crm/orders/ORD-001/status", {"order_id": "ORD-001", "status": "MATERIAL_READY"}, None) in finance["calls"]
     assert db("SELECT sent_to_finance FROM goods_receipts WHERE gr_no = 'GR-0001'")["sent_to_finance"] == 1
 
     client.post("/purchase-orders/PO-0001/vendor-bill", data={"supplier_invoice_no": "SI-001", "bill_date": "2026-12-06"})
@@ -198,8 +200,8 @@ def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
     assert db("SELECT allocated_stock FROM raw_materials WHERE id = 'MAT-003'")["allocated_stock"] == 15
 
     client.post("/orders/ORD-9/produced")
-    _, path, payload, _ = finance["calls"][-1]
-    assert path == "/v1/production-costs" and payload["amount_minor"] ==         10 * (12000 + 3500 + 18000) + 5 * (14000 + 3500 + 18000)
+    _, path, payload, _ = next(c for c in finance["calls"] if c[1] == "/v1/production-costs")
+    assert payload["amount_minor"] ==         10 * (12000 + 3500 + 18000) + 5 * (14000 + 3500 + 18000)
     assert db("SELECT stock, allocated_stock FROM raw_materials WHERE id = 'MAT-002'") ==         {"stock": 135, "allocated_stock": 0}
     client.post("/orders/ORD-9/ship")
     assert db("SELECT shipped_qty FROM production_requests WHERE order_id = 'ORD-9'")["shipped_qty"] == 15
@@ -218,6 +220,7 @@ def test_produksi_kirim_dan_callback_shipped(client, finance):
     finance["cost"] = None  # Keuangan mati saat produksi selesai: biaya tetap tersimpan, bisa dikirim ulang
     client.post("/orders/ORD-7/produced")
     assert "Kirim ulang biaya ke Keuangan" in client.get("/").text
+    assert finance["calls"][-1][1:3] == ("/v1/crm/orders/ORD-7/status", {"order_id": "ORD-7", "status": "PRODUCED"})
     finance["cost"] = FakeResp(409, {"error": {"code": "PRODUCTION_COST_EXISTS", "message": "sudah ada"}})
     client.post("/orders/ORD-7/production-cost")  # 409 = Keuangan sudah punya, dianggap terkirim
     partner, path, payload, key = finance["calls"][-1]
@@ -235,7 +238,7 @@ def test_produksi_kirim_dan_callback_shipped(client, finance):
     o = db("SELECT status, shipped_qty, shipment_no, crm_notified FROM production_requests WHERE order_id = 'ORD-7'")
     assert o == {"status": "SHIPPED", "shipped_qty": 10, "shipment_no": "SHP-0001", "crm_notified": 0}
     assert db("SELECT finished_stock FROM products WHERE id = 'AIR-001'")["finished_stock"] == 20
-    assert "Kirim ulang ke CRM" in client.get("/").text
+    assert "Kirim status ke CRM" in client.get("/").text
 
     finance["crm"] = FakeResp(200, {"status": "SHIPPED"})
     client.post("/orders/ORD-7/notify-crm")
@@ -244,7 +247,7 @@ def test_produksi_kirim_dan_callback_shipped(client, finance):
     assert payload == {"order_id": "ORD-7", "status": "SHIPPED", "shipped_qty": 10,
                        "shipped_at": date.today().isoformat(), "shipment_no": "SHP-0001"}
     assert db("SELECT crm_notified FROM production_requests WHERE order_id = 'ORD-7'")["crm_notified"] == 1
-    assert "Kirim ulang ke CRM" not in client.get("/").text
+    assert "Kirim status ke CRM" not in client.get("/").text
     assert client.get("/v1/scm/production-requests/ORD-7", headers=CRM).json["status"] == "SHIPPED"
 
 

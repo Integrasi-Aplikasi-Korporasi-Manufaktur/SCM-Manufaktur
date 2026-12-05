@@ -41,7 +41,7 @@ jadi jalankan SCM di port 9001) dan CRM mengisi `SCM_NGROK_URL`.
 | `POST /api/v1/external/manpower-requests` | HRM | `manpower-request:{id}` | Halaman Lembur & SDM: `{requester_system: "SCM", department_code: "PRD"\|"SCM", position_title, headcount, period, reason}`. Disimpan `request_code` dari HRM |
 | `PATCH /v1/crm/complaints/{complaint_id}/status` | CRM | — (status tidak mundur) | Saat komplain ditindaklanjuti: `{status, note, decision: DITOLAK\|PENGGANTIAN\|POTONGAN_HARGA}`. Kalau CRM mati, ada tombol kirim ulang |
 | `POST /v1/vendor-debit-notes` | Keuangan | `vendor-debit-note:{complaint_id}` | Komplain RESOLVED + supplier penyebab: `{complaint_id, supplier_code, lot_no, issued_on, currency}`. `422 COMPLAINT_NOT_APPROVED` = CRM belum membuat credit note |
-| `PATCH /v1/crm/orders/{order_id}/status` | CRM | — (CRM mengabaikan status yang sama) | Saat pesanan dikirim: `{order_id, status: "SHIPPED", shipped_qty, shipped_at, shipment_no}`. CRM lalu meminta invoice ke Keuangan. Token `CRM_API_TOKEN` = `CRM_KEY_FOR_SCM` di CRM |
+| `PATCH /v1/crm/orders/{order_id}/status` | CRM | — (CRM mengabaikan status yang sama) | Setiap status berubah: `{order_id, status: "MATERIAL_READY"\|"PRODUCED"}`, dan saat dikirim `{order_id, status: "SHIPPED", shipped_qty, shipped_at, shipment_no}` (CRM lalu meminta invoice ke Keuangan). Pesanan yang langsung MATERIAL_READY saat masuk tidak di-callback (CRM masih di tengah request POST-nya); tombol **Kirim status ke CRM** di dashboard. Token `CRM_API_TOKEN` = `CRM_KEY_FOR_SCM` di CRM |
 
 Contoh PO yang dikirim (demo 100 filter oli):
 

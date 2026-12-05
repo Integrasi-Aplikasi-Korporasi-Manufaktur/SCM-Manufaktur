@@ -106,9 +106,10 @@ def dashboard():
 def finish_production(order_id):
     result = _run(production.finish_production, order_id, _actor())
     if result:
-        amount, sent = result
+        amount, sent, crm = result
         flash(f"Produksi {order_id} selesai: bahan keluar dari stok, produk jadi bertambah.", "success")
         _flash_partner(f"Biaya produksi Rp {amount:,.0f} ke Keuangan".replace(",", "."), *sent)
+        _flash_partner("Status PRODUCED ke CRM", *crm)
     return redirect(url_for("web.dashboard"))
 
 
@@ -135,7 +136,7 @@ def ship_order(order_id):
 @bp.post("/orders/<order_id>/notify-crm")
 @roles("WAREHOUSE")
 def notify_crm(order_id):
-    result = _run(production.notify_crm_shipped, order_id)
+    result = _run(production.notify_crm, order_id)
     if result:
         _flash_partner("Callback ke CRM", *result)
     return redirect(url_for("web.dashboard"))
@@ -234,6 +235,8 @@ def receive_goods(po_no):
         flash(f"{gr_no} dicatat, stok bertambah.", "success")
         if ready_orders:
             flash(f"Bahan siap untuk pesanan {', '.join(ready_orders)} (MATERIAL_READY).", "success")
+            for ready in ready_orders:  # setelah transaksi GR di-commit
+                _flash_partner(f"Status {ready} ke CRM", *production.notify_crm(ready))
         _flash_partner(f"{gr_no} ke Keuangan", sent, message)
     return redirect(url_for("web.purchase_order", po_no=po_no))
 
