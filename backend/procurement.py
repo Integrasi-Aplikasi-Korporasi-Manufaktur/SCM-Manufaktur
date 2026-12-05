@@ -12,6 +12,7 @@ import math
 import os
 import uuid
 from collections import defaultdict
+from urllib.parse import quote
 
 from backend.bom import material_needs
 from backend.db import fetch_all, fetch_one, transaction
@@ -196,6 +197,25 @@ def _po_items(po_id):
                      " WHERE po_id = %s ORDER BY material_id", (po_id,))
 
 
+def remaining_budget(cost_center=None, period=None):
+    """GET /v1/budgets/{cost_center}/remaining?period=YYYY-MM ke Keuangan.
+    Kembalikan (remaining_minor | None, pesan). None = Keuangan tak terjangkau atau budget tak ditemukan;
+    pemanggil tetap boleh lanjut karena POST /v1/purchase-orders adalah keputusan final Keuangan."""
+    cc = cost_center or os.getenv("FINANCE_COST_CENTER", "PRD-01")
+    path = f"/v1/budgets/{quote(cc, safe='')}/remaining"
+    if period:
+        path += f"?period={period}"
+    resp = send("FINANCE", "GET", path)
+    if not ok(resp):
+        return None, error_message(resp)
+    try:
+        value = int(resp.json()["remaining_minor"])
+    except (ValueError, KeyError, TypeError):
+        return None, "Respons Keuangan tidak berisi remaining_minor"
+    label = f"sisa anggaran {cc} {period}" if period else f"sisa anggaran {cc}"
+    return value, f"{label}: {value} minor"
+
+
 def send_po_to_finance(po_no):
     """POST /v1/purchase-orders. Bisa diulang: Idempotency-Key sama -> Keuangan membalas respons lama.
 
@@ -209,13 +229,16 @@ def send_po_to_finance(po_no):
         "period": po["created_at"][:7],  # dari tanggal PO, supaya payload kiriman ulang selalu sama
         "items": _po_items(po["id"]), "currency": "IDR",
     }
+    remaining, budget_note = remaining_budget(payload["cost_center"], payload["period"])
+    total = sum(i["qty"] * i["unit_price_minor"] for i in payload["items"])
+    budget_prefix = f"{budget_note}; total PO {total} minor. " if remaining is not None else ""
     resp = send("FINANCE", "POST", "/v1/purchase-orders", payload, idempotency_key=f"purchase-order:{po_no}")
     if ok(resp):
-        status, note = "ORDERED", "Anggaran direservasi Keuangan"
+        status, note = "ORDERED", budget_prefix + "Anggaran direservasi Keuangan"
     elif resp is not None and resp.status_code == 422:  # BUDGET_INSUFFICIENT dll.: keputusan final Keuangan
-        status, note = "BUDGET_REJECTED", error_message(resp)
+        status, note = "BUDGET_REJECTED", budget_prefix + error_message(resp)
     else:
-        status, note = "PENDING_BUDGET", f"Belum terkirim ({error_message(resp)}), kirim ulang nanti"
+        status, note = "PENDING_BUDGET", budget_prefix + f"Belum terkirim ({error_message(resp)}), kirim ulang nanti"
     with transaction() as cur:
         cur.execute("UPDATE purchase_orders SET status = %s, finance_note = %s"
                     " WHERE id = %s AND status = 'PENDING_BUDGET'", (status, note[:255], po["id"]))
