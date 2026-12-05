@@ -79,5 +79,24 @@
       {% endif %}
     </div>
   </section>
+  <section class="col-12">
+    <h2 class="h5 mb-3">Sisa anggaran Keuangan <span class="text-secondary small">{{ budget_period }}</span></h2>
+    <div class="card">
+      {% if budgets %}
+      <table class="table mb-0 align-middle">
+        <thead><tr><th>Cost center</th><th class="num">Sisa (minor)</th></tr></thead>
+        <tbody>
+        {% for cc, remaining in budgets.items() %}
+          <tr><td>{{ cc }}</td><td class="num">{{ remaining }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% elif budget_error %}
+      <div class="card-body text-secondary">Sisa anggaran tidak bisa dibaca dari Keuangan ({{ budget_error }}).</div>
+      {% else %}
+      <div class="card-body text-secondary">Tidak ada budget untuk periode {{ budget_period }}.</div>
+      {% endif %}
+    </div>
+  </section>
 </div>
 {% endblock %}

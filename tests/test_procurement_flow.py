@@ -63,7 +63,10 @@ def finance(monkeypatch):
              "hrm": FakeResp(201, {"request_code": "MR-2026-002", "status": "OPEN"}),
              "complaint": FakeResp(200, {"status": "IN_PROGRESS"}),
              "debit": FakeResp(201, {"debit_note_no": "VDN-001", "status": "ISSUED", "amount_minor": 340000}),
-             "budget": FakeResp(200, {"cost_center": "PRD-01", "period": "2026-12", "remaining_minor": 250000000})}
+             "budget": FakeResp(200, {"cost_center": "PRD-01", "period": "2026-12", "remaining_minor": 250000000}),
+             "budget_report": FakeResp(200, {"budgets": {"PRD-01": 250000000, "WH-01": 3500000}}),
+             "manpower_list": FakeResp(200, {"total": 1, "items": [{"request_code": "MR-2026-002",
+                "finance_budget_status": "APPROVED", "hiring_status": "OPEN"}]})}
 
     def fake_send(partner, method, path, payload=None, idempotency_key=None):
         state["calls"].append((partner, path, payload, idempotency_key))
@@ -71,6 +74,10 @@ def finance(monkeypatch):
             return FakeResp(200, {"items": [{"employee_code": "EMP-003", "full_name": "Operator Gudang"}]})
         if path.startswith("/v1/budgets/"):
             return state["budget"]
+        if path.startswith("/v1/reports/budget"):
+            return state["budget_report"]
+        if method == "GET" and path == "/api/v1/external/manpower-requests":
+            return state["manpower_list"]
         if path == "/v1/purchase-orders":
             return state["po"]
         if path == "/v1/goods-receipts":
@@ -141,6 +148,8 @@ def test_alur_pengadaan_lengkap(client, finance):
     assert any(c[0] == "FINANCE" and c[1].startswith("/v1/budgets/PRD-01/remaining") and "period=" in c[1]
                for c in finance["calls"])  # sisa anggaran dibaca sebelum PO dikirim
     assert "sisa anggaran PRD-01" in po["finance_note"] and "total PO 720000 minor" in po["finance_note"]
+    home = client.get("/").text
+    assert "Sisa anggaran Keuangan" in home and "250000000" in home  # GET /v1/reports/budget tampil di dashboard
     assert "Catat penerimaan" in client.get("/purchase-orders/PO-0001").text
 
     r = client.post("/purchase-orders/PO-0001/receive", data={"qty_MAT-001": "61", "received_at": "2026-12-05"},
@@ -229,7 +238,7 @@ def test_produksi_kirim_dan_callback_shipped(client, finance):
     finance["cost"] = None  # Keuangan mati saat produksi selesai: biaya tetap tersimpan, bisa dikirim ulang
     client.post("/orders/ORD-7/produced")
     assert "Kirim ulang biaya ke Keuangan" in client.get("/").text
-    assert finance["calls"][-1][1:3] == ("/v1/crm/orders/ORD-7/status", {"order_id": "ORD-7", "status": "PRODUCED"})
+    assert ("/v1/crm/orders/ORD-7/status", {"order_id": "ORD-7", "status": "PRODUCED"}) in [(c[1], c[2]) for c in finance["calls"]]
     finance["cost"] = FakeResp(409, {"error": {"code": "PRODUCTION_COST_EXISTS", "message": "sudah ada"}})
     client.post("/orders/ORD-7/production-cost")  # 409 = Keuangan sudah punya, dianggap terkirim
     partner, path, payload, key = finance["calls"][-1]
@@ -298,6 +307,10 @@ def test_permintaan_tenaga_kerja_ke_hrm(client, finance):
     assert payload["requester_system"] == "SCM" and payload["headcount"] == 3 and payload["department_code"] == "PRD"
     assert payload["reason"] == "Pesanan besar (pesanan ORD-001)" and len(payload["period"]) == 7
     assert db("SELECT hrm_request_code FROM manpower_requests")["hrm_request_code"] == "MR-2026-002"
+    client.post("/workforce/manpower/1/sync")  # status anggaran + hiring ditarik dari HRM
+    row = db("SELECT hrm_finance_budget_status, hrm_hiring_status FROM manpower_requests")
+    assert (row["hrm_finance_budget_status"], row["hrm_hiring_status"]) == ("APPROVED", "OPEN")
+    assert "APPROVED" in client.get("/workforce").text
 
 
 def test_login_dan_hak_akses(client, finance):

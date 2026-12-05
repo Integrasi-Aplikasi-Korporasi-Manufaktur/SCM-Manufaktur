@@ -216,6 +216,20 @@ def remaining_budget(cost_center=None, period=None):
     return value, f"{label}: {value} minor"
 
 
+def budget_report(period=None):
+    """GET /v1/reports/budget?period=YYYY-MM ke Keuangan.
+    Kembalikan (dict cost_center -> remaining_minor | None, pesan error | None)."""
+    path = "/v1/reports/budget" + (f"?period={period}" if period else "")
+    resp = send("FINANCE", "GET", path)
+    if not ok(resp):
+        return None, error_message(resp)
+    try:
+        budgets = resp.json()["budgets"]
+        return {str(k): int(v) for k, v in budgets.items()}, None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None, "Respons Keuangan tidak berisi budgets"
+
+
 def send_po_to_finance(po_no):
     """POST /v1/purchase-orders. Bisa diulang: Idempotency-Key sama -> Keuangan membalas respons lama.
 

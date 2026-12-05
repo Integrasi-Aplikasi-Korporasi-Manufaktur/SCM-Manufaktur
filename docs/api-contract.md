@@ -35,11 +35,13 @@ jadi jalankan SCM di port 9001) dan CRM mengisi `SCM_NGROK_URL`.
 | `POST /oauth/token` | Keuangan, HRM | — | Otomatis, token di-cache |
 | `GET /api/v1/external/employees?role=SCM_OPS&status=AKTIF` | HRM | — | Pilih petugas pengadaan di PR (✔ diuji ke HRM live) |
 | `GET /v1/budgets/{cost_center}/remaining?period=YYYY-MM` | Keuangan | — | Sebelum kirim PO: sisa anggaran + total PO dicatat di `finance_note`. Gagal/404 tidak menghalangi POST PO (keputusan final tetap di POST PO) |
+| `GET /v1/reports/budget?period=YYYY-MM` | Keuangan | — | Dashboard: sisa anggaran per cost center periode berjalan (bisa diganti lewat `?period=`); gagal tampil sebagai catatan, bukan error halaman |
 | `POST /v1/purchase-orders` | Keuangan | `purchase-order:{po_code}` | Buat PO. Sekaligus reservasi anggaran; `422 BUDGET_INSUFFICIENT` = PO ditolak |
 | `POST /v1/goods-receipts` | Keuangan | `goods-receipt:{gr_code}` | Catat penerimaan; `ownership: "BUYER"` |
 | `POST /v1/vendor-bills` | Keuangan | `vendor-bill:{supplier_invoice_no}` | Tagihan supplier, three-way match eksak |
 | `POST /v1/production-costs` | Keuangan | `production-cost:{order_id}` | Saat produksi selesai: `{order_code, amount_minor, recorded_on, currency}`. Biaya = bahan BOM × harga terbaru. `409 PRODUCTION_COST_EXISTS` dianggap sudah terkirim |
 | `POST /api/v1/external/manpower-requests` | HRM | `manpower-request:SCM-MR-{id:04d}` | Halaman Lembur & SDM: `{requester_system: "SCM", department_code: "PRD"\|"SCM", position_title, headcount, period, reason}`. Kode stabil milik SCM dibuat dari id baris lokal; disimpan `request_code` dari HRM |
+| `GET /api/v1/external/manpower-requests` | HRM | — | Tombol "Sinkron status": cocokkan `hrm_request_code`, simpan `finance_budget_status` + `hiring_status` dari HRM |
 | `PATCH /v1/crm/complaints/{complaint_id}/status` | CRM | — (status tidak mundur) | Saat komplain ditindaklanjuti: `{status, note, decision: DITOLAK\|PENGGANTIAN\|POTONGAN_HARGA}`. Kalau CRM mati, ada tombol kirim ulang |
 | `POST /v1/vendor-debit-notes` | Keuangan | `vendor-debit-note:{complaint_id}` | Komplain RESOLVED + supplier penyebab: `{complaint_id, supplier_code, lot_no, issued_on, currency}`. `422 COMPLAINT_NOT_APPROVED` = CRM belum membuat credit note |
 | `PATCH /v1/crm/orders/{order_id}/status` | CRM | — (CRM mengabaikan status yang sama) | Setiap status berubah: `{order_id, status: "MATERIAL_READY"\|"PRODUCED"}`, dan saat dikirim `{order_id, status: "SHIPPED", shipped_qty, shipped_at, shipment_no}` (CRM lalu meminta invoice ke Keuangan). Pesanan yang langsung MATERIAL_READY saat masuk tidak di-callback (CRM masih di tengah request POST-nya); tombol **Kirim status ke CRM** di dashboard. Token `CRM_API_TOKEN` = `CRM_KEY_FOR_SCM` di CRM |

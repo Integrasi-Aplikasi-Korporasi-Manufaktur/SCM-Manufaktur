@@ -85,9 +85,11 @@ def logout():
 
 @bp.get("/")
 def dashboard():
+    period = request.args.get("period") or date.today().strftime("%Y-%m")
+    budgets, budget_error = procurement.budget_report(period)
     materials = fetch_all(
         "SELECT id, name, unit, stock, allocated_stock, min_stock,"
-        " stock - allocated_stock < min_stock AS below_min FROM raw_materials ORDER BY below_min DESC, id")
+        " min_stock > stock - allocated_stock AS below_min FROM raw_materials ORDER BY below_min DESC, id")
     orders = fetch_all(
         "SELECT o.order_id, o.requested_date,"
         " (SELECT GROUP_CONCAT(CONCAT(i.product_id, ' × ', i.quantity) ORDER BY i.product_id SEPARATOR ', ')"
@@ -96,7 +98,8 @@ def dashboard():
         " c.id IS NOT NULL AND c.sent_to_finance_at IS NULL AS cost_unsent"
         " FROM production_requests o LEFT JOIN production_costs c ON c.production_request_id = o.id"
         " ORDER BY o.id DESC LIMIT 10")
-    return render_template("dashboard.html", materials=materials, orders=orders)
+    return render_template("dashboard.html", materials=materials, orders=orders,
+                           budgets=budgets, budget_period=period, budget_error=budget_error)
 
 
 # ---------- Produksi & pengiriman ----------
@@ -317,6 +320,15 @@ def send_manpower_request(request_id):
     result = _run(workforce.send_manpower_request, request_id)
     if result:
         _flash_partner("Permintaan tenaga kerja ke HRM", *result)
+    return redirect(url_for("web.workforce_page"))
+
+
+@bp.post("/workforce/manpower/" "\x3cint:request_id\x3e/sync")
+@roles("WAREHOUSE")
+def sync_manpower_request(request_id):
+    result = _run(workforce.sync_manpower_request, request_id)
+    if result:
+        _flash_partner("Sinkron status manpower dari HRM", *result)
     return redirect(url_for("web.workforce_page"))
 
 
