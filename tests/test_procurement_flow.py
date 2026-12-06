@@ -27,14 +27,30 @@ class FakeResp:
         return self._body
 
 
+def db_env() -> dict:
+    """Kredensial MySQL untuk tes.
+
+    DB_* adalah nama resmi aplikasi; MYSQL_* diterima karena image mysql/mariadb hanya
+    mengisi nama itu. Tanpa alias, seluruh flow test di-skip padahal MySQL hidup.
+    """
+    return dict(host=os.getenv("DB_HOST") or os.getenv("MYSQL_HOST", "127.0.0.1"),
+                port=int(os.getenv("DB_PORT") or os.getenv("MYSQL_PORT", "3306")),
+                user=os.getenv("DB_USER") or os.getenv("MYSQL_USER", "root"),
+                password=os.getenv("DB_PASSWORD") or os.getenv("MYSQL_PASSWORD", ""))
+
+
 @pytest.fixture
 def client(monkeypatch):
-    conn_args = dict(host=os.getenv("DB_HOST", "127.0.0.1"), port=int(os.getenv("DB_PORT", "3306")),
-                     user=os.getenv("DB_USER", "root"), password=os.getenv("DB_PASSWORD", ""))
+    conn_args = db_env()
     try:
         conn = pymysql.connect(**conn_args, client_flag=pymysql.constants.CLIENT.MULTI_STATEMENTS)
     except pymysql.err.OperationalError:
         pytest.skip("MySQL tidak jalan")
+    # Aplikasi di bawah tes hanya membaca DB_*, jadi samakan nilainya dengan yang dipakai tes.
+    monkeypatch.setenv("DB_HOST", conn_args["host"])
+    monkeypatch.setenv("DB_PORT", str(conn_args["port"]))
+    monkeypatch.setenv("DB_USER", conn_args["user"])
+    monkeypatch.setenv("DB_PASSWORD", conn_args["password"])
     with conn.cursor() as cur:
         for name in ("schema.sql", "seed.sql"):
             cur.execute((ROOT / "database" / name).read_text(encoding="utf-8").replace("scm_panata", "scm_panata_test"))
@@ -105,8 +121,7 @@ def finance(monkeypatch):
 
 
 def db(sql, args=()):
-    conn = pymysql.connect(host=os.getenv("DB_HOST", "127.0.0.1"), user=os.getenv("DB_USER", "root"),
-                           password=os.getenv("DB_PASSWORD", ""), database="scm_panata_test",
+    conn = pymysql.connect(**db_env(), database="scm_panata_test",
                            cursorclass=pymysql.cursors.DictCursor)
     with conn.cursor() as cur:
         cur.execute(sql, args)
