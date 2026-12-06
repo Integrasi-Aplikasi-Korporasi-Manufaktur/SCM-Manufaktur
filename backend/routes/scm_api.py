@@ -56,7 +56,7 @@ def log_inbound(resp):
 
 
 def log_outbound(resp):  # blueprint public: /oauth/token dan /health
-    resp.headers["X-Request-ID"] = g.request_id
+    resp.headers["X-Request-ID"] = g.get("request_id") or str(uuid.uuid4())  # 405/404 bisa terjadi sebelum view
     return resp
 
 

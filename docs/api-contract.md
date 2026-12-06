@@ -22,7 +22,7 @@ Aturan bersama: JSON, `X-Request-ID`, `Idempotency-Key` pada mutasi ke Keuangan,
 | `POST /oauth/token` | HRM | `{client_id, client_secret}` → `{access_token, token_type, expires_in}`. Client HRM `hrm_kel12` / `rahasia-hrm-ke-scm` (sudah di seed HRM), diatur di `OAUTH_CLIENTS` |
 | `GET /v1/operasional/lembur?periode=YYYY-MM` | HRM | Bearer dari `/oauth/token`. `{periode, items: [{periode, kode_karyawan, total_jam_lembur, catatan}]}`, satu baris per karyawan |
 | `GET /health` | HRM | Cek koneksi, tanpa token |
-| `GET /v1/scm/integration-logs` | semua | Untuk pengujian |
+| `GET /integration-logs` (web, bukan API) | internal | Halaman HTML log integrasi; API `GET /v1/scm/integration-logs` sudah dihapus |
 
 Auth masuk: `Authorization: Bearer <kunci>` atau `X-API-Key: <kunci>`; kunci per modul diatur di `API_TOKENS`.
 Saat demo, beri tahu Keuangan untuk mengisi `SCM_BASE_URL` = alamat SCM (bawaan mereka `http://127.0.0.1:9001`,
