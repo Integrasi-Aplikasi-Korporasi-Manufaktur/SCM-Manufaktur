@@ -278,6 +278,8 @@ def receive_goods(po_no, quantities, received_at, employee_id=None):
             raise FlowError("Jumlah diterima harus bilangan bulat >= 0 dan minimal satu bahan > 0")
         if any(q > ordered[m] for m, q in quantities.items()):  # Keuangan menolak GR melebihi PO
             raise FlowError("Jumlah diterima tidak boleh melebihi jumlah di PO")
+        if quantities != ordered:  # D10: three-way match eksak, penerimaan sebagian ditolak
+            raise FlowError("Penerimaan sebagian tidak diizinkan kontrak: isi sesuai jumlah PO")
         gr_id, gr_no = _insert_numbered(cur, "goods_receipts", "gr_no", "GR", {
             "po_id": po["id"], "received_at": received_at, "employee_id": employee_id})
         for material_id, qty in quantities.items():

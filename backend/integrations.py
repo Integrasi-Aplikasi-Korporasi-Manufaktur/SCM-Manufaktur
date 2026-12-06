@@ -10,6 +10,7 @@ import time
 import uuid
 
 import requests
+from flask import g
 
 from backend.db import log_integration
 
@@ -37,7 +38,10 @@ def send(partner, method, path, payload=None, idempotency_key=None):
     idempotency_key: wajib untuk mutasi ke Keuangan (mis. 'purchase-order:PO-0001'); kirim ulang dengan key
     yang sama aman, Keuangan membalas respons lama. Commit transaksimu dulu: log_integration melakukan commit.
     """
-    request_id = str(uuid.uuid4())
+    try:  # panggilan dari worker/test tanpa request context tidak punya g
+        request_id = g.get("request_id") or str(uuid.uuid4())
+    except RuntimeError:
+        request_id = str(uuid.uuid4())
     base_url = os.environ[f"{partner}_API_URL"].rstrip("/")
     try:
         headers = {"Authorization": f"Bearer {_bearer(partner, base_url)}", "X-Request-ID": request_id,

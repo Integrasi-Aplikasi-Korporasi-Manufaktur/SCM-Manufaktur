@@ -228,7 +228,8 @@ def send_purchase_order(po_no):
 def receive_goods(po_no):
     try:
         received_at = date.fromisoformat(request.form.get("received_at", ""))
-        quantities = {k.removeprefix("qty_"): int(v) for k, v in request.form.items() if k.startswith("qty_")}
+        # bahan PO tanpa isian ikut terkirim 0, supaya penerimaan sebagian tertolak eksplisit, bukan lolos sebagai lengkap
+        quantities = {k.removeprefix("qty_"): int(v or 0) for k, v in request.form.items() if k.startswith("qty_")}
     except ValueError:
         flash("Tanggal atau jumlah tidak valid (jumlah harus bilangan bulat)", "warning")
         return redirect(url_for("web.purchase_order", po_no=po_no))
