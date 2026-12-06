@@ -127,8 +127,8 @@ def test_alur_pengadaan_lengkap(client, finance):
     assert r.status_code == 201 and r.json["status"] == "MATERIAL_SHORTAGE"
     assert r.json["production_request_id"] == "ORD-001"  # CRM menyimpan ini untuk GET status
     assert order(client).status_code == 200  # kiriman ulang tidak membuat pesanan ganda
-    conflict = order(client, qty=101)  # order_id sama, payload beda
-    assert conflict.status_code == 409 and conflict.json["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    repeat = order(client, qty=101)  # order_id sama, payload beda: kontrak §3.1 tetap respons lama
+    assert repeat.status_code == 200 and repeat.json["items"] == [{"product_id": "OIL-001", "quantity": 100}]
 
     client.post("/orders/ORD-001/purchase-request")
     assert db("SELECT qty FROM purchase_request_details WHERE material_id = 'MAT-001'")["qty"] == 60
@@ -160,7 +160,8 @@ def test_alur_pengadaan_lengkap(client, finance):
     assert (material["stock"], material["allocated_stock"]) == (120, 100)  # Tabel 3.5 langkah 5
     assert db("SELECT status FROM production_requests WHERE order_id = 'ORD-001'")["status"] == "MATERIAL_READY"
     # status bahan siap ikut dikirim ke CRM
-    assert ("CRM", "/v1/crm/orders/ORD-001/status", {"order_id": "ORD-001", "status": "MATERIAL_READY"}, None) in finance["calls"]
+    assert ("CRM", "/v1/crm/orders/ORD-001/status", {"order_id": "ORD-001", "status": "MATERIAL_READY"},
+            "sales-order-status:ORD-001") in finance["calls"]
     assert db("SELECT sent_to_finance FROM goods_receipts WHERE gr_no = 'GR-0001'")["sent_to_finance"] == 1
 
     client.post("/purchase-orders/PO-0001/vendor-bill", data={"supplier_invoice_no": "SI-001", "bill_date": "2026-12-06"})
@@ -206,7 +207,8 @@ def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
     assert client.get("/v1/scm/products", headers={"X-API-Key": "test-crm"}).status_code == 200
     bad = client.post("/v1/scm/production-requests", headers=CRM, json={
         "order_id": "ORD-8", "requested_date": "2026-12-10", "items": [{"product_id": "XXX-001", "quantity": 1}]})
-    assert bad.status_code == 422 and "XXX-001" in bad.json["error"]["message"]
+    assert bad.status_code == 400 and bad.json["error"]["code"] == "PAYLOAD_INVALID"
+    assert "XXX-001" in bad.json["error"]["message"]
 
     # OIL-001 dan FUEL-001 sama-sama memakai gasket (MAT-002) & rumah filter (MAT-003): kebutuhan dijumlah
     r = client.post("/v1/scm/production-requests", headers=CRM, json={
@@ -286,7 +288,7 @@ def test_lembur_ditarik_hrm_dengan_token_oauth(client, finance):
         {"periode": "2026-12", "kode_karyawan": "EMP-003", "total_jam_lembur": 5.5,
          "catatan": "Lembur 2026-12-01; Lembur 2026-12-02"}]}
     assert db("SELECT COUNT(*) AS n FROM overtime_logs WHERE pulled_by_hrm_at IS NOT NULL")["n"] == 2
-    assert client.get("/v1/operasional/lembur?periode=2026-13", headers=HRM).status_code == 422
+    assert client.get("/v1/operasional/lembur?periode=2026-13", headers=HRM).status_code == 400
     assert client.get("/v1/operasional/lembur?periode=2026-12", headers=CRM).status_code == 403
     assert client.get("/health").json["status"] == "ok"
 
@@ -339,9 +341,9 @@ def test_komplain_telusur_lot_dan_debit_note(client, finance):
                  "description": "Seal bocor", "priority": "HIGH"}
     assert client.post("/v1/scm/quality-complaints", headers=CRM, json=complaint).status_code == 201
     assert client.post("/v1/scm/quality-complaints", headers=CRM, json=complaint).status_code == 200  # identik
-    conflict = client.post("/v1/scm/quality-complaints", headers=CRM,
-                           json={**complaint, "description": "Beda isi"})
-    assert conflict.status_code == 409 and conflict.json["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    repeat = client.post("/v1/scm/quality-complaints", headers=CRM,
+                         json={**complaint, "description": "Beda isi"})
+    assert repeat.status_code == 200 and repeat.json["description"] == "Seal bocor"  # kiriman ulang dibalas respons lama
     assert "MAT-006" in client.get("/complaints/CMP-001").text  # bahan yang dipakai pesanan ini
 
     r = client.post("/complaints/CMP-001/status", data={"status": "RESOLVED"}, follow_redirects=True)
@@ -397,3 +399,17 @@ def test_master_data_dan_pencatat_mutasi_stok(client, finance):
     gudang.post("/purchase-orders/PO-0001/receive", data={"qty_MAT-001": "60", "received_at": "2026-12-05"})
     assert db("SELECT employee_id FROM stock_movements WHERE ref_type = 'GOODS_RECEIPT'")["employee_id"] == "EMP-004"
     assert "EMP-004" in client.get("/stock-movements").text
+
+
+def test_penerimaan_sebagian_ditolak_selama_po_belum_lengkap(client, finance):
+    order(client)
+    client.post("/orders/ORD-001/purchase-request")
+    client.post("/purchase-requests/PR-0001/officer", data={"employee_code": "EMP-003"})
+    client.post("/purchase-requests/PR-0001/purchase-orders")
+
+    r = client.post("/purchase-orders/PO-0001/receive", data={"qty_MAT-001": "59", "received_at": "2026-12-05"},
+                    follow_redirects=True)
+    assert "Penerimaan sebagian tidak diizinkan" in r.text
+    assert db("SELECT status FROM purchase_orders WHERE po_no = 'PO-0001'")["status"] == "ORDERED"
+    assert db("SELECT COUNT(*) AS n FROM goods_receipts")["n"] == 0
+

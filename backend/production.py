@@ -117,7 +117,8 @@ def notify_crm(order_id):
     payload = {"order_id": order_id, "status": order["status"]}
     if order["status"] == "SHIPPED":
         payload.update(shipped_qty=order["shipped_qty"], shipped_at=order["shipped_at"], shipment_no=order["shipment_no"])
-    resp = send("CRM", "PATCH", f"/v1/crm/orders/{quote(order_id, safe='')}/status", payload)
+    resp = send("CRM", "PATCH", f"/v1/crm/orders/{quote(order_id, safe='')}/status", payload,
+                idempotency_key=f"sales-order-status:{order_id}")
     if not ok(resp):
         return False, f"CRM belum menerima ({error_message(resp)}). CRM tetap bisa membaca status lewat GET."
     with transaction() as cur:

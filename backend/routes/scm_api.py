@@ -49,16 +49,21 @@ def authenticate():
 
 def log_inbound(resp):
     resp.headers["X-Request-ID"] = g.request_id
-    if request.endpoint != "scm_api.integration_logs":  # melihat log tidak perlu dicatat
-        log_integration(g.request_id, "IN", g.get("partner") or "UNKNOWN", request.method,
-                        request.full_path.rstrip("?"), request.get_data(as_text=True) or None,
-                        resp.status_code)
+    log_integration(g.request_id, "IN", g.get("partner") or "UNKNOWN", request.method,
+                    request.full_path.rstrip("?"), request.get_data(as_text=True) or None,
+                    resp.status_code)
+    return resp
+
+
+def log_outbound(resp):  # blueprint public: /oauth/token dan /health
+    resp.headers["X-Request-ID"] = g.request_id
     return resp
 
 
 for _bp in (bp, external, ops):
     _bp.before_request(authenticate)
     _bp.after_request(log_inbound)
+public.after_request(log_outbound)
 
 
 # ---------- Katalog produk (CRM membaca) ----------
@@ -120,23 +125,17 @@ def create_production_request():
     body = request.get_json(silent=True) or {}
     order_id = body.get("order_id")
     if not isinstance(order_id, str) or not 0 < len(order_id) <= 30:
-        return error(422, "VALIDATION_ERROR", "order_id wajib (string, maks 30 karakter)")
+        return error(400, "PAYLOAD_INVALID", "order_id wajib (string, maks 30 karakter)")
     existing = _order_json(order_id)
-    if existing:  # kiriman ulang: payload sama -> respons lama; payload beda -> 409 (Idempotency-Key CRM)
-        items, problem = _parse_items(body)
-        stored = existing["items"]  # sudah terurut product_id dari _order_json
-        if problem or sorted(items or [], key=lambda r: r["product_id"]) != stored or (
-                body.get("requested_date") not in (None, str(existing["requested_date"]))):
-            return error(409, "IDEMPOTENCY_CONFLICT",
-                         f"order_id {order_id} sudah dipakai dengan payload berbeda")
+    if existing:  # dedupe per order_id (kontrak §3.1): kiriman ulang apa pun payloadnya dibalas respons lama
         return jsonify(existing), 200
     items, problem = _parse_items(body)
     if problem:
-        return error(422, "VALIDATION_ERROR", problem)
+        return error(400, "PAYLOAD_INVALID", problem)
     try:
         requested_date = date.fromisoformat(body.get("requested_date") or "")
     except (TypeError, ValueError):
-        return error(422, "VALIDATION_ERROR", "requested_date wajib format YYYY-MM-DD")
+        return error(400, "PAYLOAD_INVALID", "requested_date wajib format YYYY-MM-DD")
 
     try:
         with transaction() as cur:
@@ -173,24 +172,19 @@ def create_quality_complaint():
     complaint_id, order_id, description = body.get("complaint_id"), body.get("order_id"), body.get("description")
     lot_no, priority = body.get("lot_no"), body.get("priority")
     if not isinstance(complaint_id, str) or not 0 < len(complaint_id) <= 30:
-        return error(422, "VALIDATION_ERROR", "complaint_id wajib (string, maks 30 karakter)")
+        return error(400, "PAYLOAD_INVALID", "complaint_id wajib (string, maks 30 karakter)")
     if not isinstance(description, str) or not description.strip():
-        return error(422, "VALIDATION_ERROR", "description wajib diisi")
+        return error(400, "PAYLOAD_INVALID", "description wajib diisi")
     if lot_no is not None and (not isinstance(lot_no, str) or len(lot_no) > 50):
-        return error(422, "VALIDATION_ERROR", "lot_no harus string, maks 50 karakter")
+        return error(400, "PAYLOAD_INVALID", "lot_no harus string, maks 50 karakter")
     if priority is not None and (not isinstance(priority, str) or len(priority) > 20):
-        return error(422, "VALIDATION_ERROR", "priority harus string, maks 20 karakter")
+        return error(400, "PAYLOAD_INVALID", "priority harus string, maks 20 karakter")
 
     existing = fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s", (complaint_id,))
-    if existing:  # kiriman ulang: payload sama -> respons lama; payload beda -> 409 (Idempotency-Key CRM)
-        incoming = {"order_id": order_id, "lot_no": lot_no,
-                    "description": description.strip(), "priority": priority}
-        if incoming != {k: existing[k] for k in incoming}:
-            return error(409, "IDEMPOTENCY_CONFLICT",
-                         f"complaint_id {complaint_id} sudah dipakai dengan payload berbeda")
+    if existing:  # dedupe per complaint_id (kontrak §3.1): kiriman ulang apa pun payloadnya dibalas respons lama
         return jsonify(existing), 200
     if not fetch_one("SELECT 1 FROM production_requests WHERE order_id = %s", (order_id,)):
-        return error(422, "VALIDATION_ERROR", f"order_id {order_id} tidak dikenal SCM")
+        return error(400, "PAYLOAD_INVALID", f"order_id {order_id} tidak dikenal SCM")
 
     try:
         with transaction() as cur:
@@ -207,13 +201,6 @@ def create_quality_complaint():
 def get_quality_complaint(complaint_id):
     row = fetch_one(f"SELECT {QC_COLS} FROM quality_complaints WHERE complaint_id = %s", (complaint_id,))
     return jsonify(row) if row else error(404, "NOT_FOUND", f"Komplain {complaint_id} tidak ditemukan")
-
-
-# ---------- Log integrasi ----------
-
-@bp.get("/integration-logs")
-def integration_logs():
-    return jsonify({"data": fetch_all("SELECT * FROM integration_logs ORDER BY id DESC LIMIT 100")})
 
 
 # ---------- Callback dari Keuangan ----------
@@ -262,6 +249,7 @@ def oauth_token():
     shortcut: token yang diberikan = kunci partner itu di API_TOKENS (tidak kedaluwarsa); ganti dengan token
     acak + tabel token kalau SCM dipakai di luar demo.
     """
+    g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     body = request.get_json(silent=True) or request.form
     client_id, secret = str(body.get("client_id", "")), str(body.get("client_secret", ""))
     for entry in os.getenv("OAUTH_CLIENTS", "").split(","):  # OAUTH_CLIENTS="HRM:hrm_kel12:rahasia"
@@ -271,12 +259,13 @@ def oauth_token():
             token = _api_tokens().get(partner)
             if token:
                 return jsonify({"access_token": token, "token_type": "Bearer", "expires_in": 3600})
-    return jsonify({"error": {"code": "INVALID_CLIENT", "message": "client_id / client_secret salah"}}), 401
+    return error(401, "INVALID_CLIENT", "client_id / client_secret salah")
 
 
 @public.get("/health")
 def health():
-    return jsonify({"status": "ok", "service": "SCM Kelompok 8"})
+    g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    return jsonify({"status": "ok", "service": "SCM Kelompok 8", "request_id": g.request_id})
 
 
 # ---------- Rekap lembur untuk HRM ----------
@@ -287,5 +276,5 @@ def overtime_recap():
         return error(403, "FORBIDDEN", "Hanya HRM yang boleh membaca rekap lembur")
     periode = request.args.get("periode", "")
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", periode):
-        return error(422, "VALIDATION_ERROR", "periode wajib format YYYY-MM")
+        return error(400, "PAYLOAD_INVALID", "periode wajib format YYYY-MM")
     return jsonify({"periode": periode, "items": workforce.overtime_recap(periode)})
