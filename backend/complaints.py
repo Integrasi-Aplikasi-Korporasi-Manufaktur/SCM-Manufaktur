@@ -97,6 +97,15 @@ def request_debit_note(complaint_id):
         "complaint_id": complaint_id, "supplier_code": c["supplier_id"], "lot_no": c["lot_no"] or c["order_id"],
         "issued_on": c["resolved_on"], "currency": "IDR",
     }, idempotency_key=f"vendor-debit-note:{complaint_id}")
+    if resp is not None and resp.status_code == 202:  # gerbang approval manual: belum terbit, jangan catat debit_note_no
+        try:
+            approval_id = resp.json().get("approval_id")
+        except (ValueError, AttributeError):
+            approval_id = None
+        with transaction() as cur:
+            cur.execute("UPDATE quality_complaints SET approval_id = %s,"
+                        " approval_status = 'VENDOR_DEBIT_NOTE_PENDING_APPROVAL' WHERE id = %s", (approval_id, c["id"]))
+        return False, f"Debit note menunggu approval Keuangan (approval_id={approval_id}). Cek lagi setelah diputuskan."
     if resp is not None and resp.status_code == 422 and "COMPLAINT_NOT_APPROVED" in error_message(resp):
         return False, "Keuangan menunggu credit note dari CRM untuk komplain ini; coba lagi setelah CRM menyetujui."
     if not ok(resp):

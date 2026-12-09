@@ -45,6 +45,9 @@
     {% elif po.status == 'BUDGET_REJECTED' %}
     <div class="alert alert-danger">Anggaran ditolak Keuangan. PO ini tidak bisa diproses.</div>
 
+    {% elif po.status == 'PO_PENDING_APPROVAL' %}
+    <div class="alert alert-warning">PO menunggu approval Keuangan{% if po.finance_note %} — {{ po.finance_note }}{% endif %}. Status berubah otomatis setelah diputuskan di Keuangan.</div>
+
     {% elif po.status == 'ORDERED' %}
     <div class="card">
       <div class="card-body">

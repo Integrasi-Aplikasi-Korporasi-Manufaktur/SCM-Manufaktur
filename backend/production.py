@@ -73,8 +73,22 @@ def send_cost_to_finance(order_id):
                 {"order_code": order_id, "amount_minor": cost["amount_minor"],
                  "recorded_on": cost["recorded_on"], "currency": "IDR"},
                 idempotency_key=f"production-cost:{order_id}")
-    # 409 PRODUCTION_COST_EXISTS = Keuangan sudah punya biaya pesanan ini, jadi dianggap terkirim
-    if not ok(resp) and not (resp is not None and resp.status_code == 409):
+    if resp is not None and resp.status_code == 202:  # gerbang approval manual: belum terposting, jangan tandai terkirim
+        try:
+            approval_id = resp.json().get("approval_id")
+        except (ValueError, AttributeError):
+            approval_id = None
+        with transaction() as cur:
+            cur.execute("UPDATE production_costs SET approval_id = %s,"
+                        " approval_status = 'PRODUCTION_COST_PENDING_APPROVAL' WHERE id = %s", (approval_id, cost["id"]))
+        return False, f"Biaya menunggu approval Keuangan (approval_id={approval_id}). Cek lagi setelah diputuskan."
+    try:
+        kode = (resp.json().get("error") or {}).get("code") if resp is not None else None
+    except (ValueError, AttributeError):
+        kode = None
+    # 409 PRODUCTION_COST_EXISTS = Keuangan sudah punya biaya pesanan ini (sukses);
+    # 409 IDEMPOTENCY_CONFLICT dan kode lain = gagal, jangan tandai terkirim.
+    if not ok(resp) and not (resp is not None and resp.status_code == 409 and kode == "PRODUCTION_COST_EXISTS"):
         return False, f"Keuangan belum menerima ({error_message(resp)}). Kirim ulang dari dashboard."
     with transaction() as cur:
         cur.execute("UPDATE production_costs SET sent_to_finance_at = NOW() WHERE id = %s", (cost["id"],))
@@ -107,7 +121,8 @@ def ship_order(order_id, shipped_at=None, employee_id=None):
 def notify_crm(order_id):
     """Kirim status pesanan sekarang (MATERIAL_READY / PRODUCED / SHIPPED) ke CRM.
 
-    Aman diulang: CRM mengabaikan status yang sama dan menerima status yang melompat. Kembalikan (berhasil?, pesan)."""
+    Aman diulang per transisi: Idempotency-Key per status boundary (sales-order-status:{order_id}:{status}),
+    jadi retry transisi yang sama aman, tetapi transisi berikutnya tidak tertolak sebagai replay. Kembalikan (berhasil?, pesan)."""
     order = fetch_one("SELECT id, status, shipped_qty, shipped_at, shipment_no FROM production_requests"
                       " WHERE order_id = %s", (order_id,))
     if not order:
@@ -118,7 +133,7 @@ def notify_crm(order_id):
     if order["status"] == "SHIPPED":
         payload.update(shipped_qty=order["shipped_qty"], shipped_at=order["shipped_at"], shipment_no=order["shipment_no"])
     resp = send("CRM", "PATCH", f"/v1/crm/orders/{quote(order_id, safe='')}/status", payload,
-                idempotency_key=f"sales-order-status:{order_id}")
+                idempotency_key=f"sales-order-status:{order_id}:{order['status']}")
     if not ok(resp):
         return False, f"CRM belum menerima ({error_message(resp)}). CRM tetap bisa membaca status lewat GET."
     with transaction() as cur:

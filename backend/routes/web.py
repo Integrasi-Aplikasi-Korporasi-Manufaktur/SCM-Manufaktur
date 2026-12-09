@@ -268,7 +268,10 @@ def submit_vendor_bill(po_no):
         return redirect(url_for("web.purchase_order", po_no=po_no))
     body = _run(procurement.submit_vendor_bill, po_no, request.form.get("supplier_invoice_no"), bill_date)
     if body:
-        flash(f"Tagihan cocok dengan PO & GR ({body.get('status', 'MATCHED')}), utang tercatat di Keuangan.", "success")
+        if body.get("status") == "PENDING":
+            flash(f"Tagihan menunggu approval Keuangan (approval_id={body.get('approval_id')}). Utang belum tercatat sampai disetujui.", "warning")
+        else:
+            flash(f"Tagihan cocok dengan PO & GR ({body.get('status', 'MATCHED')}), utang tercatat di Keuangan.", "success")
     return redirect(url_for("web.purchase_order", po_no=po_no))
 
 
