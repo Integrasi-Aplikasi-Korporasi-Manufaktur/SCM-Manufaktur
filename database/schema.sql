@@ -118,12 +118,13 @@ CREATE TABLE purchase_orders (
   supplier_id         VARCHAR(20) NOT NULL,
   -- PENDING_BUDGET: belum diterima Keuangan; ORDERED: anggaran direservasi (POST /v1/purchase-orders 201);
   -- BUDGET_REJECTED: Keuangan menolak (422 BUDGET_INSUFFICIENT); RECEIVED: barang sudah datang
-  status              ENUM('PENDING_BUDGET','ORDERED','BUDGET_REJECTED','RECEIVED') NOT NULL DEFAULT 'PENDING_BUDGET',
+  status              ENUM('PENDING_BUDGET','ORDERED','BUDGET_REJECTED','RECEIVED','PO_PENDING_APPROVAL') NOT NULL DEFAULT 'PENDING_BUDGET',
   finance_note        VARCHAR(255) NULL COMMENT 'pesan terakhir dari Keuangan',
+  approval_id         BIGINT NULL COMMENT 'approval_id Keuangan terakhir (PO / tagihan menunggu keputusan)',
   assigned_officer_id VARCHAR(20) NULL,
   supplier_invoice_no VARCHAR(30) NULL UNIQUE COMMENT 'tagihan supplier = bill_no di Keuangan',
   bill_date           DATE NULL,
-  bill_status         ENUM('MATCHED','UNPAID','PAID') NULL COMMENT 'dari Keuangan (three-way match + callback)',
+  bill_status         ENUM('MATCHED','UNPAID','PAID','VENDOR_BILL_PENDING_APPROVAL','VENDOR_BILL_REJECTED') NULL COMMENT 'dari Keuangan (three-way match + callback)',
   payable_minor       BIGINT NULL,
   created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (pr_id)       REFERENCES purchase_requests(id),
@@ -180,6 +181,8 @@ CREATE TABLE production_costs (
   amount_minor          BIGINT NOT NULL COMMENT 'bahan sesuai BOM x harga terbaru',
   recorded_on           DATE NOT NULL COMMENT 'tetap sama saat kirim ulang, supaya payload idempotent',
   sent_to_finance_at    TIMESTAMP NULL,
+  approval_id         BIGINT NULL COMMENT 'approval_id Keuangan bila biaya produksi menunggu persetujuan',
+  approval_status     VARCHAR(30) NULL COMMENT 'antara lain PRODUCTION_COST_PENDING_APPROVAL / REJECTED dari Keuangan',
   FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
 );
 
@@ -229,6 +232,8 @@ CREATE TABLE quality_complaints (
   crm_notified       BOOLEAN NOT NULL DEFAULT FALSE COMMENT 'status terakhir sudah diterima CRM',
   debit_note_no      VARCHAR(30) NULL UNIQUE COMMENT 'dari Keuangan (POST /v1/vendor-debit-notes atau callback)',
   debit_amount_minor BIGINT NULL,
+  approval_id         BIGINT NULL COMMENT 'approval_id Keuangan bila debit note menunggu persetujuan',
+  approval_status     VARCHAR(30) NULL COMMENT 'antara lain VENDOR_DEBIT_NOTE_PENDING_APPROVAL / REJECTED dari Keuangan',
   created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (order_id)    REFERENCES production_requests(order_id),
   FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
@@ -243,6 +248,17 @@ CREATE TABLE integration_logs (
   endpoint    VARCHAR(255) NOT NULL,
   payload     TEXT NULL,
   status_code INT NULL COMMENT 'NULL = partner tidak bisa dihubungi',
+  error       VARCHAR(255) NULL COMMENT 'pesan eksplisit bila panggilan tidak jadi dikirim (mis. auth partner kosong)',
   created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   INDEX (request_id)
+);
+
+-- Dedupe callback masuk dari Keuangan (vendor-bills, vendor-debit-notes, approvals):
+-- Idempotency-Key sama + payload sama -> replay respons sukses; payload beda -> 409 IDEMPOTENCY_CONFLICT.
+CREATE TABLE callback_idempotency (
+  idempotency_key VARCHAR(255) NOT NULL PRIMARY KEY,
+  payload_hash    CHAR(64) NOT NULL COMMENT 'sha256 JSON kanonis payload callback',
+  response_status INT NOT NULL,
+  response_body   TEXT NOT NULL COMMENT 'JSON respons sukses yang disimpan untuk replay',
+  created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

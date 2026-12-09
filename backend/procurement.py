@@ -246,16 +246,23 @@ def send_po_to_finance(po_no):
     remaining, budget_note = remaining_budget(payload["cost_center"], payload["period"])
     total = sum(i["qty"] * i["unit_price_minor"] for i in payload["items"])
     budget_prefix = f"{budget_note}; total PO {total} minor. " if remaining is not None else ""
+    approval_id = None
     resp = send("FINANCE", "POST", "/v1/purchase-orders", payload, idempotency_key=f"purchase-order:{po_no}")
-    if ok(resp):
+    if resp is not None and resp.status_code == 202:  # gerbang approval manual: belum terposting, jangan ORDERED
+        try:
+            approval_id = resp.json().get("approval_id")
+        except (ValueError, AttributeError):
+            approval_id = None
+        status, note = "PO_PENDING_APPROVAL", budget_prefix + f"Menunggu approval Keuangan (approval_id={approval_id})"
+    elif ok(resp):
         status, note = "ORDERED", budget_prefix + "Anggaran direservasi Keuangan"
     elif resp is not None and resp.status_code == 422:  # BUDGET_INSUFFICIENT dll.: keputusan final Keuangan
         status, note = "BUDGET_REJECTED", budget_prefix + error_message(resp)
     else:
         status, note = "PENDING_BUDGET", budget_prefix + f"Belum terkirim ({error_message(resp)}), kirim ulang nanti"
     with transaction() as cur:
-        cur.execute("UPDATE purchase_orders SET status = %s, finance_note = %s"
-                    " WHERE id = %s AND status = 'PENDING_BUDGET'", (status, note[:255], po["id"]))
+        cur.execute("UPDATE purchase_orders SET status = %s, finance_note = %s, approval_id = %s"
+                    " WHERE id = %s AND status = 'PENDING_BUDGET'", (status, note[:255], approval_id, po["id"]))
     return status, note
 
 
@@ -337,6 +344,17 @@ def submit_vendor_bill(po_no, supplier_invoice_no, bill_date):
                "bill_date": str(bill_date), "items": _gr_items(gr["id"]), "currency": "IDR"}
     resp = send("FINANCE", "POST", "/v1/vendor-bills", payload,
                 idempotency_key=f"vendor-bill:{supplier_invoice_no}")
+    if resp is not None and resp.status_code == 202:  # gerbang approval: catat pending, utang belum terposting di Keuangan
+        try:
+            body = resp.json()
+        except (ValueError, AttributeError):
+            body = {}
+        with transaction() as cur:
+            cur.execute("UPDATE purchase_orders SET supplier_invoice_no = %s, bill_date = %s,"
+                        " bill_status = 'VENDOR_BILL_PENDING_APPROVAL', approval_id = %s"
+                        " WHERE id = %s AND supplier_invoice_no IS NULL",
+                        (supplier_invoice_no, bill_date, body.get("approval_id"), po["id"]))
+        return body
     if not ok(resp):
         raise FlowError(f"Keuangan menolak tagihan: {error_message(resp)}")
     body = resp.json()

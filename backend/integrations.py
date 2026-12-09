@@ -43,6 +43,12 @@ def send(partner, method, path, payload=None, idempotency_key=None):
     except RuntimeError:
         request_id = str(uuid.uuid4())
     base_url = os.environ[f"{partner}_API_URL"].rstrip("/")
+    if not os.getenv(f"{partner}_CLIENT_ID") and not os.getenv(f"{partner}_API_TOKEN"):
+        pesan = (f"Auth {partner} kosong: isi {partner}_CLIENT_ID + {partner}_CLIENT_SECRET "
+                 f"atau {partner}_API_TOKEN")
+        log_integration(request_id, "OUT", partner, method, path,
+                        json.dumps(payload) if payload is not None else None, None, pesan)
+        return None
     try:
         headers = {"Authorization": f"Bearer {_bearer(partner, base_url)}", "X-Request-ID": request_id,
                    "ngrok-skip-browser-warning": "true"}

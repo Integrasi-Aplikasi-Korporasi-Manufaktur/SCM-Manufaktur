@@ -57,13 +57,13 @@ def transaction():
         raise
 
 
-def log_integration(request_id, direction, partner, method, endpoint, payload, status_code):
+def log_integration(request_id, direction, partner, method, endpoint, payload, status_code, error=None):
     """Catat ke integration_logs lalu commit. Panggil SETELAH transaksi kamu sendiri di-commit."""
     db = get_db()
     with db.cursor() as cur:
         cur.execute(
-            "INSERT INTO integration_logs (request_id, direction, partner, method, endpoint, payload, status_code)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (request_id, direction, partner, method, endpoint, payload, status_code),
+            "INSERT INTO integration_logs (request_id, direction, partner, method, endpoint, payload, status_code, error)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (request_id, direction, partner, method, endpoint, payload, status_code, error),
         )
     db.commit()

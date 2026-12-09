@@ -6,6 +6,8 @@
 """
 import hmac
 import os
+import hashlib
+import json
 import re
 import uuid
 from datetime import date
@@ -203,6 +205,33 @@ def get_quality_complaint(complaint_id):
     return jsonify(row) if row else error(404, "NOT_FOUND", f"Komplain {complaint_id} tidak ditemukan")
 
 
+def _payload_hash(body):
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _idem_replay(key, body):
+    """Respons replay bila key+payload sama persis, 409 bila key sama payload beda; None bila key baru/kosong."""
+    if not key:
+        return None
+    row = fetch_one("SELECT payload_hash, response_status, response_body FROM callback_idempotency"
+                    " WHERE idempotency_key = %s", (key,))
+    if not row:
+        return None
+    if row["payload_hash"] != _payload_hash(body):
+        return error(409, "IDEMPOTENCY_CONFLICT", "Idempotency-Key yang sama dipakai dengan payload berbeda")
+    return jsonify(json.loads(row["response_body"])), row["response_status"]
+
+
+def _idem_store(key, body, resp_body, status):
+    if not key:
+        return
+    try:
+        with transaction() as cur:
+            cur.execute("INSERT INTO callback_idempotency (idempotency_key, payload_hash, response_status, response_body)"
+                        " VALUES (%s, %s, %s, %s)", (key, _payload_hash(body), status, json.dumps(resp_body)))
+    except pymysql.err.IntegrityError:
+        pass  # kiriman ganda balapan; yang menang sudah tersimpan untuk replay berikutnya
+
 # ---------- Callback dari Keuangan ----------
 
 @external.post("/vendor-bills/<bill_no>/status")
@@ -211,6 +240,12 @@ def vendor_bill_status(bill_no):
     if g.partner != "FINANCE":
         return error(403, "FORBIDDEN", "Hanya Keuangan yang boleh memanggil endpoint ini")
     body = request.get_json(silent=True) or {}
+    key = (request.headers.get("Idempotency-Key") or "").strip()
+    replay = _idem_replay(key, body)
+    if replay:
+        return replay
+    if body.get("bill_no") is not None and str(body.get("bill_no")) != bill_no:
+        return error(409, "CALLBACK_ID_MISMATCH", "bill_no di path tidak sama dengan bill_no di body")
     payable = body.get("payable_minor")
     if payable is not None and type(payable) is not int:
         return error(400, "PAYLOAD_INVALID", "payable_minor harus bilangan bulat")
@@ -220,7 +255,9 @@ def vendor_bill_status(bill_no):
         return error(400, "PAYLOAD_INVALID", str(e))
     except LookupError as e:
         return error(404, "NOT_FOUND", str(e))
-    return jsonify({"bill_no": bill_no, "status": body.get("status")})
+    resp_body = {"bill_no": bill_no, "status": body.get("status")}
+    _idem_store(key, body, resp_body, 200)
+    return jsonify(resp_body)
 
 
 @external.post("/vendor-debit-notes/<debit_note_no>")
@@ -229,6 +266,12 @@ def vendor_debit_note(debit_note_no):
     if g.partner != "FINANCE":
         return error(403, "FORBIDDEN", "Hanya Keuangan yang boleh memanggil endpoint ini")
     body = request.get_json(silent=True) or {}
+    key = (request.headers.get("Idempotency-Key") or "").strip()
+    replay = _idem_replay(key, body)
+    if replay:
+        return replay
+    if body.get("debit_note_no") is not None and str(body.get("debit_note_no")) != debit_note_no:
+        return error(409, "CALLBACK_ID_MISMATCH", "debit_note_no di path tidak sama dengan debit_note_no di body")
     amount = body.get("amount_minor")
     if type(amount) is not int or amount <= 0 or len(debit_note_no) > 30:
         return error(400, "PAYLOAD_INVALID", "amount_minor wajib bilangan bulat > 0")
@@ -237,7 +280,120 @@ def vendor_debit_note(debit_note_no):
                                        str(body.get("supplier_code") or ""), amount)
     except LookupError as e:
         return error(404, "NOT_FOUND", str(e))
-    return jsonify({"debit_note_no": debit_note_no, "status": "RECORDED"})
+    resp_body = {"debit_note_no": debit_note_no, "status": "RECORDED"}
+    _idem_store(key, body, resp_body, 200)
+    return jsonify(resp_body)
+
+def _apply_approval(approval_id, kind, reference, decision, result, reason):
+    """Sinkronkan status lokal dari keputusan approval Keuangan. Kembalikan True bila entitas terkait ditemukan.
+
+    Payload Keuangan (repository.py _enqueue_decision): approval_id, kind, reference, status, reason,
+    decided_by, decided_at, result. Field yang tidak ada di payload tidak dikarang di sini.
+    """
+    approved = decision == "APPROVED"
+    result = result if isinstance(result, dict) else {}
+    if kind == "PURCHASE_ORDER":
+        with transaction() as cur:
+            cur.execute("SELECT id FROM purchase_orders WHERE po_no = %s FOR UPDATE", (reference,))
+            po = cur.fetchone()
+            if not po:
+                raise LookupError(f"PO {reference} tidak ditemukan")
+            if approved:
+                cur.execute("UPDATE purchase_orders SET status = 'ORDERED', approval_id = %s,"
+                            " finance_note = %s WHERE id = %s AND status IN ('PENDING_BUDGET', 'PO_PENDING_APPROVAL')",
+                            (approval_id, f"Approval {approval_id} disetujui Keuangan; anggaran terposting", po["id"]))
+            else:  # ditolak: kembali ke PENDING_BUDGET supaya bisa dikirim ulang manual
+                note = f"Approval {approval_id} ditolak Keuangan: {reason or '-'}; kirim ulang manual"
+                cur.execute("UPDATE purchase_orders SET status = 'PENDING_BUDGET', approval_id = %s,"
+                            " finance_note = %s WHERE id = %s AND status = 'PO_PENDING_APPROVAL'",
+                            (approval_id, note[:255], po["id"]))
+            return cur.rowcount > 0
+    if kind == "VENDOR_BILL":
+        with transaction() as cur:
+            cur.execute("SELECT id, bill_status, payable_minor FROM purchase_orders"
+                        " WHERE supplier_invoice_no = %s OR approval_id = %s ORDER BY supplier_invoice_no = %s DESC LIMIT 1 FOR UPDATE",
+                        (reference, approval_id, reference))
+            po = cur.fetchone()
+            if not po:
+                raise LookupError(f"Tagihan {reference} tidak ditemukan")
+            if po["bill_status"] == "PAID":
+                return False
+            if approved:  # result posting asli Keuangan: {status, payable_minor, ...} bila ada
+                bill_status = result.get("status") if result.get("status") in ("MATCHED", "UNPAID", "PAID") else "MATCHED"
+                payable = result.get("payable_minor") if type(result.get("payable_minor")) is int else None
+                cur.execute("UPDATE purchase_orders SET bill_status = %s, payable_minor = COALESCE(%s, payable_minor),"
+                            " approval_id = %s WHERE id = %s", (bill_status, payable, approval_id, po["id"]))
+            else:  # ditolak: lepas nomor tagihan supaya bisa dikirim ulang manual
+                cur.execute("UPDATE purchase_orders SET bill_status = 'VENDOR_BILL_REJECTED', supplier_invoice_no = NULL,"
+                            " payable_minor = NULL, approval_id = %s WHERE id = %s", (approval_id, po["id"]))
+            return True
+    if kind == "PRODUCTION_COST":
+        with transaction() as cur:
+            cur.execute("SELECT c.id FROM production_costs c JOIN production_requests o ON o.id = c.production_request_id"
+                        " WHERE o.order_id = %s OR c.approval_id = %s ORDER BY o.order_id = %s DESC LIMIT 1 FOR UPDATE",
+                        (reference, approval_id, reference))
+            cost = cur.fetchone()
+            if not cost:
+                raise LookupError(f"Biaya produksi {reference} tidak ditemukan")
+            if approved:
+                cur.execute("UPDATE production_costs SET sent_to_finance_at = NOW(), approval_status = 'APPROVED',"
+                            " approval_id = %s WHERE id = %s", (approval_id, cost["id"]))
+            else:  # sent_to_finance_at tetap NULL, jadi tetap bisa dikirim ulang manual
+                cur.execute("UPDATE production_costs SET approval_status = 'REJECTED', approval_id = %s WHERE id = %s",
+                            (approval_id, cost["id"]))
+            return True
+    if kind == "VENDOR_DEBIT_NOTE":
+        with transaction() as cur:
+            cur.execute("SELECT id, debit_note_no FROM quality_complaints"
+                        " WHERE complaint_id = %s OR approval_id = %s ORDER BY complaint_id = %s DESC LIMIT 1 FOR UPDATE",
+                        (reference, approval_id, reference))
+            complaint = cur.fetchone()
+            if not complaint:
+                raise LookupError(f"Komplain {reference} tidak ditemukan")
+            if approved and complaint["debit_note_no"] is None \
+                    and type(result.get("debit_note_no")) is str and type(result.get("amount_minor")) is int:
+                # result posting asli Keuangan membawa nomor+nominal; tanpa itu jangan dikarang
+                cur.execute("UPDATE quality_complaints SET debit_note_no = %s, debit_amount_minor = %s,"
+                            " approval_status = 'APPROVED', approval_id = %s WHERE id = %s",
+                            (result["debit_note_no"], result["amount_minor"], approval_id, complaint["id"]))
+            else:  # ditolak (atau result tanpa nomor): debit_note_no tetap NULL, bisa dikirim ulang manual
+                cur.execute("UPDATE quality_complaints SET approval_status = %s, approval_id = %s WHERE id = %s",
+                            ("APPROVED" if approved else "REJECTED", approval_id, complaint["id"]))
+            return True
+    return False  # kind SCM lain (mis. reservasi anggaran material): tidak ada entitas lokal yang disinkronkan di sini
+
+
+@external.post("/approvals/\u003cint:approval_id\u003e")
+def approval_callback(approval_id):
+    """Callback keputusan gerbang approval Keuangan: {approval_id, kind, reference, status, reason, decided_by, decided_at, result}."""
+    if g.partner != "FINANCE":
+        return error(403, "FORBIDDEN", "Hanya Keuangan yang boleh memanggil endpoint ini")
+    body = request.get_json(silent=True) or {}
+    decision = body.get("status")
+    key = (request.headers.get("Idempotency-Key") or "").strip() or (f"approval:{approval_id}:{decision}" if decision else "")
+    replay = _idem_replay(key, body)
+    if replay:
+        return replay
+    if body.get("approval_id") is not None:
+        try:
+            mismatch = int(body.get("approval_id")) != approval_id
+        except (TypeError, ValueError):
+            mismatch = True
+        if mismatch:
+            return error(409, "CALLBACK_ID_MISMATCH", "approval_id di path tidak sama dengan approval_id di body")
+    if decision not in ("APPROVED", "REJECTED"):
+        return error(400, "PAYLOAD_INVALID", "status keputusan wajib APPROVED atau REJECTED")
+    kind = body.get("kind")
+    if not kind:
+        return error(400, "PAYLOAD_INVALID", "kind wajib ada di payload callback")
+    try:
+        applied = _apply_approval(approval_id, kind, body.get("reference"), decision, body.get("result"), body.get("reason"))
+    except LookupError as e:
+        return error(404, "NOT_FOUND", str(e))
+    resp_body = {"approval_id": approval_id, "kind": kind, "reference": body.get("reference"),
+                 "status": decision, "applied": applied}
+    _idem_store(key, body, resp_body, 200)
+    return jsonify(resp_body)
 
 
 # ---------- Token & health untuk HRM ----------

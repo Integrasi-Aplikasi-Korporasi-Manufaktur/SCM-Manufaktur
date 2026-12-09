@@ -176,7 +176,7 @@ def test_alur_pengadaan_lengkap(client, finance):
     assert db("SELECT status FROM production_requests WHERE order_id = 'ORD-001'")["status"] == "MATERIAL_READY"
     # status bahan siap ikut dikirim ke CRM
     assert ("CRM", "/v1/crm/orders/ORD-001/status", {"order_id": "ORD-001", "status": "MATERIAL_READY"},
-            "sales-order-status:ORD-001") in finance["calls"]
+            "sales-order-status:ORD-001:MATERIAL_READY") in finance["calls"]
     assert db("SELECT sent_to_finance FROM goods_receipts WHERE gr_no = 'GR-0001'")["sent_to_finance"] == 1
 
     client.post("/purchase-orders/PO-0001/vendor-bill", data={"supplier_invoice_no": "SI-001", "bill_date": "2026-12-06"})

@@ -19,6 +19,27 @@ import pymysql
 ADD_COLUMNS = [
     ("manpower_requests", "hrm_finance_budget_status", "VARCHAR(30) NULL"),
     ("manpower_requests", "hrm_hiring_status", "VARCHAR(30) NULL"),
+    ("purchase_orders", "approval_id", "BIGINT NULL"),
+    ("production_costs", "approval_id", "BIGINT NULL"),
+    ("production_costs", "approval_status", "VARCHAR(30) NULL"),
+    ("quality_complaints", "approval_id", "BIGINT NULL"),
+    ("quality_complaints", "approval_status", "VARCHAR(30) NULL"),
+    ("integration_logs", "error", "VARCHAR(255) NULL"),
+]
+
+# ENUM status approval (202 gerbang manual Keuangan) + tabel dedupe callback; idempoten dijalankan ulang.
+EXTRA_SQL = [
+    "ALTER TABLE purchase_orders MODIFY status "
+    "ENUM('PENDING_BUDGET','ORDERED','BUDGET_REJECTED','RECEIVED','PO_PENDING_APPROVAL') "
+    "NOT NULL DEFAULT 'PENDING_BUDGET'",
+    "ALTER TABLE purchase_orders MODIFY bill_status "
+    "ENUM('MATCHED','UNPAID','PAID','VENDOR_BILL_PENDING_APPROVAL','VENDOR_BILL_REJECTED') NULL",
+    """CREATE TABLE IF NOT EXISTS callback_idempotency (
+        idempotency_key VARCHAR(255) NOT NULL PRIMARY KEY,
+        payload_hash CHAR(64) NOT NULL,
+        response_status INT NOT NULL,
+        response_body TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
 ]
 
 
@@ -50,6 +71,9 @@ def main() -> int:
                     continue
                 cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
                 print(f"tambah {table}.{column}")
+            for sql in EXTRA_SQL:
+                cur.execute(sql)
+            print("ENUM approval + callback_idempotency dipastikan ada")
     finally:
         conn.close()
     return 0
