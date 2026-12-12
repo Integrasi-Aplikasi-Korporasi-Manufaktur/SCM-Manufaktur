@@ -88,9 +88,9 @@ def dashboard():
     period = request.args.get("period") or date.today().strftime("%Y-%m")
     budgets, budget_error = procurement.budget_report(period)
     materials = fetch_all(
-        "SELECT id, name, unit, stock - allocated_stock AS available, min_stock,"
-        " min_stock > stock - allocated_stock AS below_min FROM raw_materials"
-        " ORDER BY min_stock = 0, (stock - allocated_stock) / NULLIF(min_stock, 0), id")
+        "SELECT m.id, m.name, m.unit, m.stock - m.allocated_stock AS available, m.min_stock,"
+        f" m.min_stock > m.stock - m.allocated_stock AS below_min, {procurement.OPEN_RESTOCK_PR} AS restock_pr"
+        " FROM raw_materials m ORDER BY m.min_stock = 0, (m.stock - m.allocated_stock) / NULLIF(m.min_stock, 0), m.id")
     orders = fetch_all(
         "SELECT o.order_id, o.requested_date,"
         " (SELECT GROUP_CONCAT(CONCAT(i.product_id, ' × ', i.quantity) ORDER BY i.product_id SEPARATOR ', ')"
@@ -112,7 +112,7 @@ def dashboard():
     health = _integration_health()
     hour = datetime.now().hour
     greeting = "pagi" if hour < 11 else "siang" if hour < 15 else "sore" if hour < 18 else "malam"
-    return render_template("dashboard.html", materials=materials, orders=orders, stats=stats, today=_today_id(),
+    return render_template("dashboard.html", materials=materials, orders=orders, stats=stats,
                            greeting=greeting, budgets=budgets, budget_period=period, budget_error=budget_error,
                            pipeline=pipeline, health=health, actions=_actions(materials, health))
 
@@ -166,8 +166,13 @@ def _actions(materials, health):
                      url_for("web.complaint_detail", complaint_id=c["complaint_id"])))
     for x in materials:
         if x["below_min"]:
-            acts.append(("amber", f"{x['name']} di bawah minimum", f"{x['id']} · tersedia {x['available']:g} dari minimum {x['min_stock']:g} {x['unit']}",
-                         "", url_for("web.master_data_page")))
+            detail = f"{x['id']} · tersedia {x['available']:g} dari minimum {x['min_stock']:g} {x['unit']}"
+            if x["restock_pr"]:
+                acts.append(("amber", f"{x['name']} di bawah minimum", f"{detail} · restock {x['restock_pr']} berjalan",
+                             "", url_for("web.purchase_request", pr_no=x["restock_pr"])))
+            else:
+                acts.append(("amber", f"{x['name']} di bawah minimum", f"{detail} · belum ada PR restock",
+                             "", url_for("web.dashboard") + "#stok"))
     for h in health:
         if h["down"]:
             acts.append(("amber", f"{h['name']} tidak merespons",
@@ -176,14 +181,6 @@ def _actions(materials, health):
     acts.sort(key=lambda a: a[0] != "red")  # stable: red first, each group keeps its order
     return [dict(zip(("tone", "title", "detail", "age", "href"), a)) for a in acts]
 
-
-def _today_id():
-    """'Kamis, 11 Desember 2026' tanpa bergantung pada locale server."""
-    d = date.today()
-    days = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
-    months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
-              "Agustus", "September", "Oktober", "November", "Desember"]
-    return f"{days[d.weekday()]}, {d.day} {months[d.month - 1]} {d.year}"
 
 
 # ---------- Produksi & pengiriman ----------
@@ -250,6 +247,13 @@ def procurement_list():
 def create_purchase_request(order_id):
     pr_no = _run(procurement.create_pr_for_order, order_id)
     return redirect(url_for("web.purchase_request", pr_no=pr_no) if pr_no else url_for("web.dashboard"))
+
+
+@bp.post("/materials/<material_id>/restock")
+@roles("PROCUREMENT")
+def create_restock_pr(material_id):
+    pr_no = _run(procurement.create_restock_pr, material_id)
+    return redirect(url_for("web.purchase_request", pr_no=pr_no) if pr_no else request.referrer or url_for("web.dashboard"))
 
 
 @bp.get("/purchase-requests/<pr_no>")
@@ -477,7 +481,8 @@ def master_data_page():
         "master_data.html", categories=master_data.CATEGORIES,
         suppliers=fetch_all("SELECT * FROM suppliers ORDER BY id"),
         materials=fetch_all(
-            "SELECT m.*, p.price_minor, p.supplier_id, p.effective_date FROM raw_materials m"
+            "SELECT m.*, m.min_stock > m.stock - m.allocated_stock AS below_min, p.price_minor, p.supplier_id,"
+            f" p.effective_date, {procurement.OPEN_RESTOCK_PR} AS restock_pr FROM raw_materials m"
             " LEFT JOIN material_prices p ON p.id = (SELECT x.id FROM material_prices x WHERE x.material_id = m.id"
             "  ORDER BY x.effective_date DESC, x.id DESC LIMIT 1) ORDER BY m.id"),
         products=fetch_all(

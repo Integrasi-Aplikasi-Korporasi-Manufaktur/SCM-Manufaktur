@@ -123,6 +123,35 @@ def create_pr_for_order(order_id):
     return pr_no
 
 
+# PR restock (tanpa pesanan) untuk bahan m yang masih berjalan: DRAFT, atau PO-nya belum diterima/ditolak.
+OPEN_RESTOCK_PR = (
+    "(SELECT pr.pr_no FROM purchase_requests pr JOIN purchase_request_details d ON d.pr_id = pr.id"
+    " WHERE d.material_id = m.id AND pr.production_request_id IS NULL AND (pr.status = 'DRAFT' OR EXISTS"
+    " (SELECT 1 FROM purchase_orders po JOIN purchase_order_details pd ON pd.po_id = po.id WHERE po.pr_id = pr.id"
+    "  AND pd.material_id = m.id AND po.status IN ('PENDING_BUDGET', 'PO_PENDING_APPROVAL', 'ORDERED')))"
+    " ORDER BY pr.id DESC LIMIT 1)")
+
+
+def create_restock_pr(material_id):
+    """PR tanpa pesanan untuk bahan di bawah stok minimum. Kembalikan pr_no.
+
+    Jumlah = maks(0, stok minimum - stok tersedia), rumus usulan beli proposal dengan kebutuhan 0."""
+    with transaction() as cur:
+        cur.execute(f"SELECT m.id, m.stock - m.allocated_stock AS available, m.min_stock, {OPEN_RESTOCK_PR} AS open_pr"
+                    " FROM raw_materials m WHERE m.id = %s FOR UPDATE", (material_id,))
+        m = cur.fetchone()
+        if not m:
+            raise LookupError(f"Bahan {material_id} tidak ditemukan")
+        if m["open_pr"]:  # satu PR restock berjalan per bahan
+            return m["open_pr"]
+        if m["available"] >= m["min_stock"]:
+            raise FlowError(f"Stok {material_id} tidak di bawah minimum, tidak perlu restock")
+        pr_id, pr_no = _insert_numbered(cur, "purchase_requests", "pr_no", "PR", {
+            "production_request_id": None, "reason": f"Restock {material_id}: di bawah stok minimum"})
+        cur.execute("INSERT INTO purchase_request_details (pr_id, material_id, qty) VALUES (%s, %s, %s)",
+                    (pr_id, material_id, math.ceil(m["min_stock"] - m["available"])))
+    return pr_no
+
 def _get_pr(cur, pr_no):
     cur.execute("SELECT * FROM purchase_requests WHERE pr_no = %s FOR UPDATE", (pr_no,))
     pr = cur.fetchone()

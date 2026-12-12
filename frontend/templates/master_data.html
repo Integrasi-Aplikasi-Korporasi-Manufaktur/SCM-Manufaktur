@@ -15,7 +15,6 @@
 <div class="page-head">
   <div>
     <h1>Master data</h1>
-    <p>Produk, bahan baku dan harga, serta supplier. Stok hanya berubah lewat mutasi.</p>
   </div>
 </div>
 
@@ -61,11 +60,11 @@
   <div class="section-head"><h2>Bahan baku &amp; harga<span class="hint">PO memakai harga terbaru</span></h2></div>
   <div class="table-wrap">
     <table class="table table-stack">
-      <thead><tr><th>Bahan</th><th class="num">Stok</th><th class="num">Minimum</th><th>Harga terbaru</th></tr></thead>
+      <thead><tr><th>Bahan</th><th class="num">Stok</th><th class="num">Minimum</th><th>Harga terbaru</th><th class="text-end">Restock</th></tr></thead>
       <tbody>
       {% for x in materials %}
         <tr>
-          <td class="c-main">{{ x.name }}<span class="sub">{{ x.id }} · {{ x.unit }}</span></td>
+          <td class="c-main">{{ x.name }}{% if x.below_min %} <span class="status status-amber ms-1">di bawah minimum</span>{% endif %}<span class="sub">{{ x.id }} · {{ x.unit }}</span></td>
           <td class="num c-aside" data-label="Stok">{{ m.qty(x.stock) }}</td>
           <td class="num c-full" data-label="Minimum">
             {% if can_edit %}
@@ -76,6 +75,7 @@
             {% else %}{{ m.qty(x.min_stock) }}{% endif %}
           </td>
           <td class="c-full" data-label="Harga terbaru">{% if x.price_minor %}<span class="tnum fw-semibold">{{ m.rupiah(x.price_minor) }}</span><span class="sub">{{ x.supplier_id }} · {{ x.effective_date }}</span>{% else %}<span class="status status-amber">belum ada harga</span>{% endif %}</td>
+          <td class="text-end c-full">{% if x.restock_pr %}<a class="restock" href="{{ url_for('web.purchase_request', pr_no=x.restock_pr) }}">{{ x.restock_pr }}</a> {% elif x.below_min and can('PROCUREMENT') %}<form class="restock" method="post" action="{{ url_for('web.create_restock_pr', material_id=x.id) }}"><button class="btn btn-sm btn-primary">Buat PR restock</button></form>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>

@@ -389,3 +389,4 @@ tr.is-inactive > td { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .todo a { transition: none; } .todo a:active { transform: none; } }
 .pipeline li.is-short { border-top-color: #b4532a; }
 .health .is-none .health-pct { color: var(--muted); }
+.levels .restock { display: block; margin-top: 6px; }

@@ -430,3 +430,38 @@ def test_penerimaan_sebagian_ditolak_selama_po_belum_lengkap(client, finance):
     assert db("SELECT status FROM purchase_orders WHERE po_no = 'PO-0001'")["status"] == "ORDERED"
     assert db("SELECT COUNT(*) AS n FROM goods_receipts")["n"] == 0
 
+
+
+def test_pr_restock_tanpa_pesanan(client, finance):
+    conn = pymysql.connect(**db_env(), database="scm_panata_test", autocommit=True)
+    with conn.cursor() as cur:  # gasket terpakai di luar pesanan: tersedia 10, minimum 30
+        cur.execute("UPDATE raw_materials SET stock = 10 WHERE id = 'MAT-002'")
+    conn.close()
+    assert "belum ada PR restock" in client.get("/").text
+
+    gudang = client.application.test_client()
+    login(gudang, "gudang")
+    assert "Buat PR restock" not in gudang.get("/").text
+    gudang.post("/materials/MAT-002/restock")
+    assert db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 0  # hanya pengadaan
+
+    r = client.post("/materials/MAT-003/restock", follow_redirects=True)
+    assert "tidak di bawah minimum" in r.text  # stok cukup: tidak ada PR
+
+    client.post("/materials/MAT-002/restock")
+    pr = db("SELECT pr_no, production_request_id, reason FROM purchase_requests")
+    assert pr["pr_no"] == "PR-0001" and pr["production_request_id"] is None and "Restock MAT-002" in pr["reason"]
+    assert db("SELECT material_id, qty FROM purchase_request_details") == {"material_id": "MAT-002", "qty": 20}
+    client.post("/materials/MAT-002/restock")  # klik dua kali: tetap satu PR berjalan
+    assert db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 1
+    assert "restock PR-0001 berjalan" in client.get("/").text
+
+    # sisanya alur PR biasa: petugas -> PO ke Keuangan -> penerimaan menaikkan stok
+    client.post("/purchase-requests/PR-0001/officer", data={"employee_code": "EMP-003"})
+    client.post("/purchase-requests/PR-0001/purchase-orders")
+    assert db("SELECT status FROM purchase_orders WHERE po_no = 'PO-0001'")["status"] == "ORDERED"
+    client.post("/purchase-orders/PO-0001/receive", data={"qty_MAT-002": "20", "received_at": "2026-12-12"})
+    assert db("SELECT stock FROM raw_materials WHERE id = 'MAT-002'")["stock"] == 30
+    for page in ("/", "/procurement", "/master-data", "/purchase-requests/PR-0001"):
+        assert client.get(page).status_code == 200, page
+    assert "Buat PR restock" not in client.get("/").text  # kembali ke minimum: tidak ada lagi

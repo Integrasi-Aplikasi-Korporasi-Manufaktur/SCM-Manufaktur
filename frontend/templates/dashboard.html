@@ -5,7 +5,6 @@
 <div class="page-head">
   <div>
     <h1>Selamat {{ greeting }}, {{ session.user.username }}</h1>
-    <p>{{ today }} · periode anggaran {{ budget_period }}</p>
   </div>
 </div>
 
@@ -126,7 +125,9 @@
           <span class="fill" style="width: {{ '%.1f'|format([x.available, 0]|max / top * 100) }}%"></span>
           {% if x.min_stock %}<span class="min" style="left: {{ '%.1f'|format(x.min_stock / top * 100) }}%"></span>{% endif %}
         </span>
-        <span class="qty"><b>{{ m.qty(x.available) }}</b> {{ x.unit }}<span class="sub">min {{ m.qty(x.min_stock) }}</span></span>
+        <span class="qty"><b>{{ m.qty(x.available) }}</b> {{ x.unit }}<span class="sub">min {{ m.qty(x.min_stock) }}</span>
+        {% if x.restock_pr %}<a class="restock" href="{{ url_for('web.purchase_request', pr_no=x.restock_pr) }}">{{ x.restock_pr }}</a>
+        {% elif x.below_min and can('PROCUREMENT') %}<form class="restock" method="post" action="{{ url_for('web.create_restock_pr', material_id=x.id) }}"><button class="btn btn-sm btn-primary">Buat PR restock</button></form>{% endif %}</span>
       </li>
       {% endfor %}
     </ul>
