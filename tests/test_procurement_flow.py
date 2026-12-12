@@ -6,6 +6,7 @@ Keuangan & HRM dipalsukan dengan respons sesuai kontrak di repo masing-masing.
 import os
 from datetime import date
 import pathlib
+import re
 
 import pymysql
 import pytest
@@ -244,7 +245,8 @@ def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
     got = client.get("/v1/scm/production-requests/ORD-9", headers=CRM).json
     assert got["status"] == "SHIPPED" and got["items"] == [
         {"product_id": "FUEL-001", "quantity": 5}, {"product_id": "OIL-001", "quantity": 10}]
-    assert "FUEL-001 × 5, OIL-001 × 10" in client.get("/").text
+    # compare visible text: each product sits in its own span so codes never break across lines
+    assert "FUEL-001 × 5, OIL-001 × 10" in re.sub(r"<[^>]+>", "", client.get("/").text)
 
 
 def test_produksi_kirim_dan_callback_shipped(client, finance):

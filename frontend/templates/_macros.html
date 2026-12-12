@@ -1,15 +1,30 @@
 {% macro status(value) -%}
 {%- if value -%}
-{%- set colors = {
-  'MATERIAL_SHORTAGE': 'danger', 'BUDGET_REJECTED': 'danger', 'VENDOR_BILL_REJECTED': 'danger',
-  'DRAFT': 'secondary', 'UNPAID': 'secondary', 'MATCHED': 'secondary',
-  'PENDING_BUDGET': 'warning', 'INVESTIGATING': 'info',
-  'PO_PENDING_APPROVAL': 'warning', 'VENDOR_BILL_PENDING_APPROVAL': 'warning',
+{%- set tones = {
+  'MATERIAL_SHORTAGE': 'red', 'BUDGET_REJECTED': 'red', 'VENDOR_BILL_REJECTED': 'red',
+  'PENDING_BUDGET': 'amber', 'PO_PENDING_APPROVAL': 'amber', 'VENDOR_BILL_PENDING_APPROVAL': 'amber', 'UNPAID': 'amber',
+  'DRAFT': 'gray', 'MATCHED': 'gray', 'PO_CREATED': 'gray',
+  'MATERIAL_READY': 'teal', 'RECEIVED': 'teal',
+  'PRODUCED': 'blue', 'ORDERED': 'blue', 'INVESTIGATING': 'blue',
+  'SHIPPED': 'green', 'PAID': 'green', 'RESOLVED': 'green',
 } -%}
-<span class="badge text-bg-{{ colors.get(value, 'primary') }}">{{ value }}</span>
+<span class="status status-{{ tones.get(value, 'gray') }}">{{ value }}</span>
 {%- else -%}<span class="text-secondary">–</span>{%- endif -%}
 {%- endmacro %}
 
 {% macro qty(value) -%}{{ '%g' % value if value is not none else '–' }}{%- endmacro %}
 
 {% macro rupiah(value) -%}{{ 'Rp {:,.0f}'.format(value or 0).replace(',', '.') }}{%- endmacro %}
+
+{# "AIR-001 × 10, FUEL-001 × 5": wrap between items, never inside one #}
+{% macro items(text) -%}
+{%- for part in (text or '').split(', ') -%}<span class="nowrap">{{ part }}</span>{{ ', ' if not loop.last }}{%- endfor -%}
+{%- endmacro %}
+
+{% macro empty(title, text) -%}
+<div class="empty"><b>{{ title }}</b>{{ text }}</div>
+{%- endmacro %}
+
+{% macro back(endpoint, label) -%}
+<a class="back" href="{{ url_for(endpoint) }}"><svg aria-hidden="true"><use href="#i-back"/></svg>{{ label }}</a>
+{%- endmacro %}

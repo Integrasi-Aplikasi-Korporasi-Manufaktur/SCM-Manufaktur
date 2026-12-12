@@ -2,47 +2,58 @@
 {% import "_macros.html" as m %}
 {% block title %}Pengadaan{% endblock %}
 {% block content %}
-<h1 class="h5 mb-3">Purchase order</h1>
-<div class="card mb-4">
-  {% if pos %}
-  <table class="table table-hover mb-0 align-middle">
-    <thead><tr><th>PO</th><th>Dari PR</th><th>Supplier</th><th class="num">Total</th><th>Status</th><th>Tagihan</th></tr></thead>
-    <tbody>
-    {% for po in pos %}
-      <tr>
-        <td><a href="{{ url_for('web.purchase_order', po_no=po.po_no) }}">{{ po.po_no }}</a></td>
-        <td>{{ po.pr_no }}</td>
-        <td>{{ po.supplier }}</td>
-        <td class="num">{{ m.rupiah(po.total) }}</td>
-        <td>{{ m.status(po.status) }}</td>
-        <td>{{ m.status(po.bill_status) }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <div class="card-body text-secondary">Belum ada PO. PO dibuat dari purchase request.</div>
-  {% endif %}
+<div class="page-head">
+  <div>
+    <h1>Pengadaan</h1>
+    <p>Purchase request dari pesanan yang kekurangan bahan, dan PO yang dikirim ke Keuangan.</p>
+  </div>
 </div>
 
-<h2 class="h5 mb-3">Purchase request</h2>
-<div class="card">
-  {% if prs %}
-  <table class="table table-hover mb-0 align-middle">
-    <thead><tr><th>PR</th><th>Pesanan</th><th>Petugas pengadaan</th><th>Status</th></tr></thead>
-    <tbody>
-    {% for pr in prs %}
-      <tr>
-        <td><a href="{{ url_for('web.purchase_request', pr_no=pr.pr_no) }}">{{ pr.pr_no }}</a></td>
-        <td>{{ pr.order_id or '–' }}</td>
-        <td>{{ pr.assigned_officer_id or '–' }}</td>
-        <td>{{ m.status(pr.status) }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<section>
+  <div class="section-head"><h2>Purchase order</h2></div>
+  {% if pos %}
+  <div class="table-wrap">
+    <table class="table table-hover table-stack">
+      <thead><tr><th>PO</th><th>Dari PR</th><th>Supplier</th><th class="num">Total</th><th>Status</th><th>Tagihan</th></tr></thead>
+      <tbody>
+      {% for po in pos %}
+        <tr>
+          <td class="c-main"><a href="{{ url_for('web.purchase_order', po_no=po.po_no) }}">{{ po.po_no }}</a></td>
+          <td data-label="Dari PR">{{ po.pr_no }}</td>
+          <td data-label="Supplier">{{ po.supplier }}</td>
+          <td class="num fw-semibold" data-label="Total">{{ m.rupiah(po.total) }}</td>
+          <td class="c-aside">{{ m.status(po.status) }}</td>
+          <td data-label="Tagihan">{{ m.status(po.bill_status) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% else %}
-  <div class="card-body text-secondary">Belum ada PR. Buat PR dari pesanan berstatus MATERIAL_SHORTAGE di dashboard.</div>
+  {{ m.empty('Belum ada PO', 'PO dibuat dari purchase request.') }}
   {% endif %}
-</div>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Purchase request</h2></div>
+  {% if prs %}
+  <div class="table-wrap">
+    <table class="table table-hover table-stack cols-2">
+      <thead><tr><th>PR</th><th>Pesanan</th><th>Petugas pengadaan</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for pr in prs %}
+        <tr>
+          <td class="c-main"><a href="{{ url_for('web.purchase_request', pr_no=pr.pr_no) }}">{{ pr.pr_no }}</a></td>
+          <td class="c-full" data-label="Pesanan">{{ pr.order_id or '–' }}</td>
+          <td class="c-full" data-label="Petugas pengadaan">{{ pr.assigned_officer_id or '–' }}</td>
+          <td class="c-aside">{{ m.status(pr.status) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty('Belum ada PR', 'Buat PR dari pesanan berstatus MATERIAL_SHORTAGE di dashboard.') }}
+  {% endif %}
+</section>
 {% endblock %}

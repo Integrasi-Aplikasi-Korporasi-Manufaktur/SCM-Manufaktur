@@ -1,5 +1,5 @@
 """Halaman web untuk petugas SCM (Jinja + Bootstrap, template di frontend/templates)."""
-from datetime import date
+from datetime import date, datetime
 from functools import wraps
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
@@ -88,18 +88,102 @@ def dashboard():
     period = request.args.get("period") or date.today().strftime("%Y-%m")
     budgets, budget_error = procurement.budget_report(period)
     materials = fetch_all(
-        "SELECT id, name, unit, stock, allocated_stock, min_stock,"
-        " min_stock > stock - allocated_stock AS below_min FROM raw_materials ORDER BY below_min DESC, id")
+        "SELECT id, name, unit, stock - allocated_stock AS available, min_stock,"
+        " min_stock > stock - allocated_stock AS below_min FROM raw_materials"
+        " ORDER BY min_stock = 0, (stock - allocated_stock) / NULLIF(min_stock, 0), id")
     orders = fetch_all(
         "SELECT o.order_id, o.requested_date,"
         " (SELECT GROUP_CONCAT(CONCAT(i.product_id, ' × ', i.quantity) ORDER BY i.product_id SEPARATOR ', ')"
         "   FROM production_request_items i WHERE i.production_request_id = o.id) AS products, o.status, o.shipment_no, o.crm_notified,"
         " (SELECT pr.pr_no FROM purchase_requests pr WHERE pr.production_request_id = o.id LIMIT 1) AS pr_no,"
-        " c.id IS NOT NULL AND c.sent_to_finance_at IS NULL AS cost_unsent"
+        " c.id IS NOT NULL AND c.sent_to_finance_at IS NULL AS cost_unsent,"
+        " o.status <> 'SHIPPED' AND o.requested_date < CURDATE() AS is_late"
         " FROM production_requests o LEFT JOIN production_costs c ON c.production_request_id = o.id"
         " ORDER BY o.id DESC LIMIT 10")
-    return render_template("dashboard.html", materials=materials, orders=orders,
-                           budgets=budgets, budget_period=period, budget_error=budget_error)
+    stats = fetch_one(
+        "SELECT COUNT(*) AS shipped, SUM(shipped_at <= requested_date) AS on_time,"
+        " AVG(DATEDIFF(shipped_at, DATE(created_at))) AS cycle_days,"
+        " (SELECT COUNT(*) FROM purchase_orders WHERE status IN ('PENDING_BUDGET', 'PO_PENDING_APPROVAL')) AS po_waiting,"
+        " (SELECT SUM(m.stock * (SELECT p.price_minor FROM material_prices p WHERE p.material_id = m.id"
+        "   ORDER BY p.effective_date DESC, p.id DESC LIMIT 1)) FROM raw_materials m) AS inventory_value"
+        " FROM production_requests WHERE status = 'SHIPPED' AND shipped_at IS NOT NULL")
+    pipeline = {r["status"]: r["n"] for r in fetch_all(
+        "SELECT status, COUNT(*) AS n FROM production_requests GROUP BY status")}
+    health = _integration_health()
+    hour = datetime.now().hour
+    greeting = "pagi" if hour < 11 else "siang" if hour < 15 else "sore" if hour < 18 else "malam"
+    return render_template("dashboard.html", materials=materials, orders=orders, stats=stats, today=_today_id(),
+                           greeting=greeting, budgets=budgets, budget_period=period, budget_error=budget_error,
+                           pipeline=pipeline, health=health, actions=_actions(materials, health))
+
+
+PARTNERS = {"CRM": ("CRM", "Kel. 7"), "HRM": ("HRM", "Kel. 12"), "FINANCE": ("Keuangan", "Kel. 2")}
+FAILED = "(status_code IS NULL OR status_code >= 400)"  # same rule as the Log integrasi page
+
+
+def _integration_health():
+    """Success rate per partner over the last 7 days, plus whether the latest outbound call failed."""
+    rows = {r["partner"]: r for r in fetch_all(
+        f"SELECT partner, COUNT(*) AS total, SUM(NOT {FAILED}) AS ok, MAX(created_at) AS last_call,"
+        f" MAX(CASE WHEN {FAILED} THEN created_at END) AS last_fail,"
+        f" SUM({FAILED} AND direction = 'OUT' AND created_at >= NOW() - INTERVAL 1 DAY) AS fails_24h"
+        " FROM integration_logs WHERE created_at >= NOW() - INTERVAL 7 DAY GROUP BY partner")}
+    down = {r["partner"] for r in fetch_all(
+        f"SELECT l.partner, {FAILED} AS failed FROM integration_logs l JOIN (SELECT partner, MAX(id) AS id"
+        " FROM integration_logs WHERE direction = 'OUT' GROUP BY partner) last ON last.id = l.id") if r["failed"]}
+    health = []
+    for key, (name, group) in PARTNERS.items():
+        r = rows.get(key) or {"total": 0, "ok": 0, "last_call": None, "last_fail": None, "fails_24h": 0}
+        pct = round(100 * int(r["ok"] or 0) / r["total"]) if r["total"] else None
+        tone = None if pct is None else "green" if pct >= 90 else "amber" if pct >= 60 else "red"
+        health.append({**r, "key": key, "name": name, "group": group, "pct": pct, "tone": tone,
+                       "ok": int(r["ok"] or 0), "fails_24h": int(r["fails_24h"] or 0), "down": key in down})
+    return health
+
+
+def _actions(materials, health):
+    """Everything blocked right now, worst first: the 'Perlu tindakan' list."""
+    acts = []
+    for o in fetch_all(
+            "SELECT order_id, requested_date, status, DATEDIFF(CURDATE(), requested_date) AS days FROM production_requests"
+            " WHERE status <> 'SHIPPED' AND requested_date < CURDATE() ORDER BY requested_date"):
+        acts.append(("red", f"{o['order_id']} terlambat dikirim", f"Diminta {o['requested_date']} · status {o['status']}",
+                     f"{o['days']} hari", url_for("web.dashboard") + "#pesanan"))
+    for o in fetch_all("SELECT order_id FROM production_requests WHERE status = 'MATERIAL_SHORTAGE' ORDER BY id"):
+        acts.append(("red", f"{o['order_id']} kekurangan bahan", "Produksi tertahan sampai bahan masuk",
+                     "", url_for("web.dashboard") + "#pesanan"))
+    for po in fetch_all(
+            "SELECT po_no, status, bill_status FROM purchase_orders"
+            " WHERE status = 'BUDGET_REJECTED' OR bill_status = 'VENDOR_BILL_REJECTED' ORDER BY id DESC"):
+        what = "anggaran ditolak Keuangan" if po["status"] == "BUDGET_REJECTED" else "tagihan supplier ditolak Keuangan"
+        acts.append(("red", f"{po['po_no']}: {what}", "Perlu direvisi atau dibatalkan", "",
+                     url_for("web.purchase_order", po_no=po["po_no"])))
+    for c in fetch_all(
+            "SELECT complaint_id, order_id, priority, DATEDIFF(CURDATE(), DATE(created_at)) AS days"
+            " FROM quality_complaints WHERE status <> 'RESOLVED' ORDER BY created_at"):
+        acts.append(("red" if c["priority"] == "HIGH" else "amber", f"Komplain {c['complaint_id']} belum selesai",
+                     f"Prioritas {c['priority']} · pesanan {c['order_id']}", f"{c['days']} hari",
+                     url_for("web.complaint_detail", complaint_id=c["complaint_id"])))
+    for x in materials:
+        if x["below_min"]:
+            acts.append(("amber", f"{x['name']} di bawah minimum", f"{x['id']} · tersedia {x['available']:g} dari minimum {x['min_stock']:g} {x['unit']}",
+                         "", url_for("web.master_data_page")))
+    for h in health:
+        if h["down"]:
+            acts.append(("amber", f"{h['name']} tidak merespons",
+                         f"{h['fails_24h']} panggilan gagal dalam 24 jam terakhir", str(h["last_fail"] or "")[11:16],
+                         url_for("web.integration_logs")))
+    acts.sort(key=lambda a: a[0] != "red")  # stable: red first, each group keeps its order
+    return [dict(zip(("tone", "title", "detail", "age", "href"), a)) for a in acts]
+
+
+def _today_id():
+    """'Kamis, 11 Desember 2026' tanpa bergantung pada locale server."""
+    d = date.today()
+    days = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+    months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+              "Agustus", "September", "Oktober", "November", "Desember"]
+    return f"{days[d.weekday()]}, {d.day} {months[d.month - 1]} {d.year}"
 
 
 # ---------- Produksi & pengiriman ----------

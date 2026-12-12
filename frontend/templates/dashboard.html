@@ -2,101 +2,153 @@
 {% import "_macros.html" as m %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
-<div class="row g-4">
-  <section class="col-lg-7">
-    <h1 class="h5 mb-3">Stok bahan baku</h1>
-    <div class="card">
-      <table class="table table-hover mb-0 align-middle">
-        <thead><tr>
-          <th>Kode</th><th>Bahan</th>
-          <th class="num">Stok</th><th class="num">Dialokasikan</th><th class="num">Tersedia</th><th class="num">Minimum</th>
-        </tr></thead>
-        <tbody>
-        {% for m in materials %}
-          <tr class="{{ 'table-warning' if m.below_min }}">
-            <td class="text-secondary">{{ m.id }}</td>
-            <td>{{ m.name }} {% if m.below_min %}<span class="badge text-bg-warning ms-1">di bawah minimum</span>{% endif %}</td>
-            <td class="num">{{ '%g' % m.stock }}</td>
-            <td class="num">{{ '%g' % m.allocated_stock }}</td>
-            <td class="num fw-semibold">{{ '%g' % (m.stock - m.allocated_stock) }} <span class="text-secondary fw-normal">{{ m.unit }}</span></td>
-            <td class="num">{{ '%g' % m.min_stock }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
+<div class="page-head">
+  <div>
+    <h1>Selamat {{ greeting }}, {{ session.user.username }}</h1>
+    <p>{{ today }} · periode anggaran {{ budget_period }}</p>
+  </div>
+</div>
+
+{% macro stat(label, href) -%}
+<a class="stat" href="{{ href }}">
+  <div class="stat-label">{{ label }}<svg aria-hidden="true"><use href="#i-arrow"/></svg></div>
+  <div class="stat-value">{{ caller() }}</div>
+</a>
+{%- endmacro %}
+<section class="stats" aria-label="Kinerja">
+  {% call stat('Pengiriman tepat waktu', '#pesanan') %}{% if stats.shipped %}{{ (100 * stats.on_time / stats.shipped)|round|int }}<span class="stat-unit">%</span>{% else %}–{% endif %}{% endcall %}
+  {% call stat('Rata-rata siklus pesanan', '#pesanan') %}{% if stats.cycle_days is none %}–{% elif stats.cycle_days < 1 %}&lt; 1<span class="stat-unit">hari</span>{% else %}{{ '%.1f'|format(stats.cycle_days)|replace('.', ',')|replace(',0', '') }}<span class="stat-unit">hari</span>{% endif %}{% endcall %}
+  {% call stat('Nilai persediaan bahan', '#stok') %}{% set v = stats.inventory_value or 0 %}{% if v >= 1000000 %}<span class="stat-unit pre">Rp</span>{{ '%.1f'|format(v / 1000000)|replace('.', ',') }}<span class="stat-unit">jt</span>{% else %}{{ m.rupiah(v) }}{% endif %}{% endcall %}
+  {% call stat('PO menunggu Keuangan', url_for('web.procurement_list')) %}{{ stats.po_waiting }}{% endcall %}
+</section>
+
+<div class="row g-4 g-lg-5 section">
+  <section class="col-lg-7" aria-labelledby="todo-h">
+    <div class="section-head"><h2 id="todo-h">Perlu tindakan{% if actions %}<span class="count">{{ actions|length }}</span>{% endif %}</h2></div>
+    {% if actions %}
+    <ul class="todo">
+      {% for a in actions %}
+      <li class="is-{{ a.tone }}"><a href="{{ a.href }}">
+        <span class="todo-main"><b>{{ a.title }}</b><span class="sub">{{ a.detail }}</span></span>
+        {% if a.age %}<span class="todo-age">{{ a.age }}</span>{% endif %}<svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    {{ m.empty('Tidak ada yang tertahan', 'Pesanan, stok, PO, komplain dan integrasi berjalan normal.') }}
+    {% endif %}
   </section>
 
-  <section class="col-lg-5">
-    <h2 class="h5 mb-3">Pesanan terbaru dari CRM</h2>
-    <div class="card">
-      {% if orders %}
-      <table class="table mb-0 align-middle">
-        <thead><tr><th>Order</th><th>Produk × qty</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-        {% for o in orders %}
-          <tr>
-            <td>{{ o.order_id }}</td>
-            <td class="small" style="font-variant-numeric: tabular-nums">{{ o.products }}</td>
-            <td>{{ m.status(o.status) }}</td>
-            <td class="text-end">
-              {% if o.status == 'MATERIAL_READY' %}
-                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.finish_production', order_id=o.order_id) }}">
-                  <button class="btn btn-sm btn-primary">Produksi selesai</button>
-                </form>{% endif %}
-              {% elif o.status == 'PRODUCED' %}
-                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.ship_order', order_id=o.order_id) }}">
-                  <button class="btn btn-sm btn-primary">Kirim</button>
-                </form>{% endif %}
-              {% elif o.status == 'SHIPPED' %}
-                <span class="text-secondary">{{ o.shipment_no }}</span>
-              {% elif o.pr_no %}
-                <a href="{{ url_for('web.purchase_request', pr_no=o.pr_no) }}">{{ o.pr_no }}</a>
-              {% elif o.status == 'MATERIAL_SHORTAGE' %}
-                {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">
-                  <button class="btn btn-sm btn-primary">Buat PR</button>
-                </form>{% endif %}
-              {% endif %}
-              {% if o.status in ('MATERIAL_READY', 'PRODUCED', 'SHIPPED') and not o.crm_notified and can('WAREHOUSE') %}
-                <form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}" class="mt-1">
-                  <button class="btn btn-sm btn-outline-warning">Kirim status ke CRM</button>
-                </form>
-              {% endif %}
-              {% if o.cost_unsent %}
-                {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.send_production_cost', order_id=o.order_id) }}" class="mt-1">
-                  <button class="btn btn-sm btn-outline-warning">Kirim ulang biaya ke Keuangan</button>
-                </form>{% endif %}
-              {% endif %}
-            </td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      <div class="card-body text-secondary">
-        Belum ada pesanan. Pesanan masuk saat CRM memanggil <code>POST /v1/scm/production-requests</code>.
-      </div>
-      {% endif %}
-    </div>
+  <section class="col-lg-5" aria-labelledby="int-h">
+    <div class="section-head"><h2 id="int-h">Kesehatan integrasi<span class="hint">7 hari terakhir</span></h2>
+      <a class="small" href="{{ url_for('web.integration_logs') }}">Log</a></div>
+    <ul class="health">
+      {% for h in health %}
+      <li class="is-{{ h.tone or 'none' }}">
+        <div class="health-top"><b>{{ h.name }}</b><span class="dim">{{ h.group }}</span><span class="health-pct">{{ h.pct ~ '%' if h.pct is not none else '–' }}</span></div>
+        <div class="meter"><i style="width: {{ h.pct or 0 }}%"></i></div>
+        <div class="sub">{% if h.total %}{{ h.ok }} dari {{ h.total }} berhasil · {% if h.last_fail %}gagal terakhir {{ h.last_fail[5:16] }}{% else %}terakhir {{ h.last_call[5:16] }}{% endif %}{% else %}Belum ada panggilan{% endif %}</div>
+      </li>
+      {% endfor %}
+    </ul>
   </section>
-  <section class="col-12">
-    <h2 class="h5 mb-3">Sisa anggaran Keuangan <span class="text-secondary small">{{ budget_period }}</span></h2>
-    <div class="card">
-      {% if budgets %}
-      <table class="table mb-0 align-middle">
-        <thead><tr><th>Cost center</th><th class="num">Sisa (minor)</th></tr></thead>
-        <tbody>
-        {% for cc, remaining in budgets.items() %}
-          <tr><td>{{ cc }}</td><td class="num">{{ remaining }}</td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
-      {% elif budget_error %}
-      <div class="card-body text-secondary">Sisa anggaran tidak bisa dibaca dari Keuangan ({{ budget_error }}).</div>
-      {% else %}
-      <div class="card-body text-secondary">Tidak ada budget untuk periode {{ budget_period }}.</div>
-      {% endif %}
-    </div>
+</div>
+
+<section class="section" id="pesanan">
+  <div class="section-head">
+    <h2>Pesanan dari CRM<span class="hint">10 terbaru</span></h2>
+  </div>
+  <ol class="pipeline" aria-label="Semua pesanan per status">
+    {% for st, label in [('RECEIVED', 'Diterima'), ('MATERIAL_SHORTAGE', 'Kurang bahan'), ('MATERIAL_READY', 'Bahan siap'), ('PRODUCED', 'Diproduksi'), ('SHIPPED', 'Dikirim')] %}
+    {% set n = pipeline.get(st, 0) %}
+    <li class="{{ 'is-zero' if not n }}{{ ' is-short' if n and st == 'MATERIAL_SHORTAGE' }}{{ ' is-done' if n and st == 'SHIPPED' }}"><span class="pipe-n">{{ n }}</span><span class="pipe-l">{{ label }}</span></li>
+    {% endfor %}
+  </ol>
+  {% if orders %}
+  <div class="table-wrap">
+    <table class="table table-hover table-stack cols-2">
+      <thead><tr><th>Order</th><th>Produk × qty</th><th>Status</th><th class="text-end">Tindakan</th></tr></thead>
+      <tbody>
+      {% for o in orders %}
+        <tr>
+          <td class="text-nowrap c-main">{{ o.order_id }}{% if o.requested_date %}<span class="sub{{ ' text-warn' if o.is_late }}">diminta {{ o.requested_date }}{{ ' · terlambat' if o.is_late }}</span>{% endif %}</td>
+          <td class="tnum c-full">{{ m.items(o.products) }}</td>
+          <td class="c-aside">{{ m.status(o.status) }}</td>
+          <td class="c-full"><div class="row-actions">
+            {% if o.status in ('MATERIAL_READY', 'PRODUCED', 'SHIPPED') and not o.crm_notified and can('WAREHOUSE') %}
+            <form method="post" action="{{ url_for('web.notify_crm', order_id=o.order_id) }}">
+              <button class="btn btn-sm btn-outline-warning"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim status ke CRM</button>
+            </form>
+            {% endif %}
+            {% if o.cost_unsent and can('WAREHOUSE') %}
+            <form method="post" action="{{ url_for('web.send_production_cost', order_id=o.order_id) }}">
+              <button class="btn btn-sm btn-outline-warning"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim ulang biaya ke Keuangan</button>
+            </form>
+            {% endif %}
+            {% if o.status == 'MATERIAL_READY' %}
+              {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.finish_production', order_id=o.order_id) }}">
+                <button class="btn btn-sm btn-primary">Produksi selesai</button>
+              </form>{% endif %}
+            {% elif o.status == 'PRODUCED' %}
+              {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.ship_order', order_id=o.order_id) }}">
+                <button class="btn btn-sm btn-primary"><svg aria-hidden="true"><use href="#i-truck"/></svg>Kirim</button>
+              </form>{% endif %}
+            {% elif o.status == 'SHIPPED' %}
+              <span class="text-secondary tnum">{{ o.shipment_no }}</span>
+            {% elif o.pr_no %}
+              <a href="{{ url_for('web.purchase_request', pr_no=o.pr_no) }}">{{ o.pr_no }}</a>
+            {% elif o.status == 'MATERIAL_SHORTAGE' %}
+              {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.create_purchase_request', order_id=o.order_id) }}">
+                <button class="btn btn-sm btn-primary">Buat PR</button>
+              </form>{% endif %}
+            {% endif %}
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ m.empty('Belum ada pesanan', 'Pesanan masuk saat CRM memanggil POST /v1/scm/production-requests.') }}
+  {% endif %}
+</section>
+
+<div class="row g-4 g-lg-5 section">
+  <section class="col-lg-7" id="stok" aria-labelledby="stok-h">
+    <div class="section-head"><h2 id="stok-h">Stok vs minimum<span class="hint">paling kritis di atas</span></h2>
+      <a class="small" href="{{ url_for('web.master_data_page') }}">Master data</a></div>
+    {% set top = (materials|map(attribute='available')|max or 1) * 1.1 %}
+    <ul class="levels">
+      {% for x in materials %}
+      {% set near = not x.below_min and x.available < x.min_stock * 1.5 %}
+      <li class="{{ 'is-low' if x.below_min }}{{ 'is-near' if near }}">
+        <span class="name"><b>{{ x.name }}</b><span class="sub">{{ x.id }}</span></span>
+        <span class="track" role="img" aria-label="{{ x.name }}: tersedia {{ m.qty(x.available) }}, minimum {{ m.qty(x.min_stock) }} {{ x.unit }}">
+          <span class="fill" style="width: {{ '%.1f'|format([x.available, 0]|max / top * 100) }}%"></span>
+          {% if x.min_stock %}<span class="min" style="left: {{ '%.1f'|format(x.min_stock / top * 100) }}%"></span>{% endif %}
+        </span>
+        <span class="qty"><b>{{ m.qty(x.available) }}</b> {{ x.unit }}<span class="sub">min {{ m.qty(x.min_stock) }}</span></span>
+      </li>
+      {% endfor %}
+    </ul>
+    <div class="levels-key"><span><i class="k-bar"></i>stok tersedia</span><span><i class="k-min"></i>minimum</span></div>
+  </section>
+
+  <section class="col-lg-5" aria-labelledby="bud-h">
+    <div class="section-head"><h2 id="bud-h">Sisa anggaran Keuangan<span class="hint">{{ budget_period }}</span></h2></div>
+    {% if budgets %}
+    <table class="table">
+      <thead><tr><th>Cost center</th><th class="num">Sisa</th></tr></thead>
+      <tbody>
+      {% for cc, remaining in budgets.items() %}
+        <tr><td>{{ cc }}</td><td class="num fw-semibold">{{ m.rupiah(remaining) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% elif budget_error %}
+    {{ m.empty('Sisa anggaran tidak bisa dibaca', 'Keuangan: ' ~ budget_error) }}
+    {% else %}
+    {{ m.empty('Belum ada anggaran', 'Keuangan belum membuat budget untuk periode ' ~ budget_period ~ '.') }}
+    {% endif %}
   </section>
 </div>
 {% endblock %}

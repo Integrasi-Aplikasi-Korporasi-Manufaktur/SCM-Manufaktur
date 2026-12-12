@@ -2,102 +2,132 @@
 {% import "_macros.html" as m %}
 {% block title %}{{ po.po_no }}{% endblock %}
 {% block content %}
-<div class="d-flex align-items-center gap-2 mb-1">
-  <h1 class="h5 mb-0">{{ po.po_no }}</h1> {{ m.status(po.status) }}
-</div>
-<p class="text-secondary mb-4">
-  {{ po.supplier }} · dari <a href="{{ url_for('web.purchase_request', pr_no=po.pr_no) }}">{{ po.pr_no }}</a>
-  · petugas {{ po.assigned_officer_id or '–' }}
-  {% if po.finance_note %}<br>Keuangan: {{ po.finance_note }}{% endif %}
-</p>
-
-<div class="row g-4">
-  <section class="col-lg-7">
-    <div class="card">
-      <table class="table mb-0 align-middle">
-        <thead><tr><th>Bahan</th><th class="num">Dipesan</th><th class="num">Diterima</th><th class="num">Harga satuan</th></tr></thead>
-        <tbody>
-        {% for i in items %}
-          <tr>
-            <td>{{ i.name }} <span class="text-secondary">{{ i.material_id }}</span></td>
-            <td class="num">{{ i.qty }}</td>
-            <td class="num">{{ i.qty_received or '–' }}</td>
-            <td class="num">{{ m.rupiah(i.unit_price_minor) }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
+{{ m.back('web.procurement_list', 'Pengadaan') }}
+<div class="page-head">
+  <div>
+    <div class="d-flex align-items-center gap-2 flex-wrap"><h1>{{ po.po_no }}</h1>{{ m.status(po.status) }}</div>
+    <div class="meta">
+      <span><svg aria-hidden="true"><use href="#i-building"/></svg>{{ po.supplier }}</span>
+      <span><svg aria-hidden="true"><use href="#i-file"/></svg>dari <a href="{{ url_for('web.purchase_request', pr_no=po.pr_no) }}">{{ po.pr_no }}</a></span>
+      <span><svg aria-hidden="true"><use href="#i-user"/></svg>Petugas {{ po.assigned_officer_id or '–' }}</span>
     </div>
-  </section>
+  </div>
+</div>
 
-  <section class="col-lg-5">
+<div class="row g-4 g-lg-5">
+  <div class="col-lg-7">
+    <section>
+      <div class="section-head"><h2>Barang dipesan</h2></div>
+      <div class="table-wrap">
+        <table class="table table-stack">
+          <thead><tr><th>Bahan</th><th class="num">Dipesan</th><th class="num">Diterima</th><th class="num">Harga satuan</th><th class="num">Subtotal</th></tr></thead>
+          <tbody>
+          {% for i in items %}
+            <tr>
+              <td class="c-main">{{ i.name }}<span class="sub">{{ i.material_id }}</span></td>
+              <td class="num" data-label="Dipesan">{{ i.qty }} <span class="text-secondary">{{ i.unit }}</span></td>
+              <td class="num {{ 'text-secondary' if not i.qty_received }}" data-label="Diterima">{{ i.qty_received or '–' }}</td>
+              <td class="num" data-label="Harga satuan">{{ m.rupiah(i.unit_price_minor) }}</td>
+              <td class="num fw-semibold c-aside" data-label="Subtotal">{{ m.rupiah(i.qty * i.unit_price_minor) }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>Ringkasan</h2></div>
+      <dl class="dl">
+        {% set ns = namespace(total=0) %}{% for i in items %}{% set ns.total = ns.total + i.qty * i.unit_price_minor %}{% endfor %}
+        <dt>Total PO</dt><dd class="tnum fw-semibold">{{ m.rupiah(ns.total) }}</dd>
+        <dt>Keuangan</dt><dd {{ 'class=text-secondary' if not po.finance_note }}>{{ po.finance_note or 'Belum ada catatan' }}</dd>
+        <dt>Goods receipt</dt>
+        <dd>{% if receipt %}{{ receipt.gr_no }} · {{ receipt.received_at }}{% else %}<span class="text-secondary">Belum ada</span>{% endif %}</dd>
+        <dt>Tagihan supplier</dt>
+        <dd>{% if po.supplier_invoice_no %}{{ po.supplier_invoice_no }} · {{ po.bill_date }} {{ m.status(po.bill_status) }}{% else %}<span class="text-secondary">Belum dicatat</span>{% endif %}</dd>
+        {% if po.supplier_invoice_no %}
+        <dt>Utang ke supplier</dt><dd class="tnum">{{ m.rupiah(po.payable_minor) }} <span class="text-secondary">termasuk PPN</span></dd>
+        {% endif %}
+      </dl>
+    </section>
+  </div>
+
+  <div class="col-lg-5">
     {% if po.status == 'PENDING_BUDGET' %}
     <div class="card">
       <div class="card-body">
-        <h2 class="h6">Belum diterima Keuangan</h2>
-        <p class="small text-secondary">Kirim ulang aman: Keuangan tidak membuat PO ganda.</p>
+        <h2>Belum diterima Keuangan</h2>
+        <p class="text-secondary mb-3">Kirim ulang aman: Keuangan tidak membuat PO ganda.</p>
         {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.send_purchase_order', po_no=po.po_no) }}">
-          <button class="btn btn-primary">Kirim ulang ke Keuangan</button>
+          <button class="btn btn-primary w-100">Kirim ulang ke Keuangan</button>
         </form>{% endif %}
       </div>
     </div>
 
     {% elif po.status == 'BUDGET_REJECTED' %}
-    <div class="alert alert-danger">Anggaran ditolak Keuangan. PO ini tidak bisa diproses.</div>
+    <div class="notice notice-danger"><svg aria-hidden="true"><use href="#i-alert"/></svg><span>Anggaran ditolak Keuangan. PO ini tidak bisa diproses.</span></div>
 
     {% elif po.status == 'PO_PENDING_APPROVAL' %}
-    <div class="alert alert-warning">PO menunggu approval Keuangan{% if po.finance_note %} — {{ po.finance_note }}{% endif %}. Status berubah otomatis setelah diputuskan di Keuangan.</div>
+    <div class="notice notice-warning"><svg aria-hidden="true"><use href="#i-alert"/></svg><span>PO menunggu approval Keuangan{% if po.finance_note %} — {{ po.finance_note }}{% endif %}. Status berubah otomatis setelah diputuskan di Keuangan.</span></div>
 
     {% elif po.status == 'ORDERED' %}
     <div class="card">
       <div class="card-body">
-        <h2 class="h6">Terima barang (goods receipt)</h2>
+        <h2>Terima barang</h2>
+        <p class="text-secondary mb-4">Stok bertambah dan GR dikirim ke Keuangan.</p>
         {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.receive_goods', po_no=po.po_no) }}">
           {% for i in items %}
-          <label class="form-label small mb-1" for="qty_{{ i.material_id }}">{{ i.name }} (maks {{ i.qty }} {{ i.unit }})</label>
-          <input class="form-control mb-2 num" type="number" min="0" max="{{ i.qty }}" step="1"
-                 id="qty_{{ i.material_id }}" name="qty_{{ i.material_id }}" value="{{ i.qty }}" required>
+          <div class="mb-3">
+            <label class="form-label" for="qty_{{ i.material_id }}">{{ i.name }}</label>
+            <div class="input-group">
+              <input class="form-control num" type="number" min="0" max="{{ i.qty }}" step="1"
+                     id="qty_{{ i.material_id }}" name="qty_{{ i.material_id }}" value="{{ i.qty }}" required>
+              <span class="input-group-text">dari {{ i.qty }} {{ i.unit }}</span>
+            </div>
+          </div>
           {% endfor %}
-          <label class="form-label small mb-1" for="received_at">Tanggal terima</label>
-          <input class="form-control mb-3" type="date" id="received_at" name="received_at" value="{{ today }}" required>
-          <button class="btn btn-primary">Catat penerimaan</button>
-        </form>{% endif %}
+          <div class="mb-4">
+            <label class="form-label" for="received_at">Tanggal terima</label>
+            <input class="form-control" type="date" id="received_at" name="received_at" value="{{ today }}" required>
+          </div>
+          <button class="btn btn-primary w-100">Catat penerimaan barang</button>
+        </form>{% else %}<p class="text-secondary mb-0">Penerimaan barang dicatat oleh akun gudang.</p>{% endif %}
       </div>
     </div>
 
     {% elif po.status == 'RECEIVED' %}
+    {% if not receipt.sent_to_finance %}
     <div class="card mb-3">
       <div class="card-body">
-        <h2 class="h6">{{ receipt.gr_no }} · diterima {{ receipt.received_at }}</h2>
-        {% if receipt.sent_to_finance %}
-        <p class="small text-secondary mb-0">Sudah diterima Keuangan.</p>
-        {% else %}
-        <p class="small text-secondary">Belum diterima Keuangan.</p>
+        <h2>{{ receipt.gr_no }} belum diterima Keuangan</h2>
+        <p class="text-secondary mb-3">Tagihan supplier baru bisa dikirim setelah GR diterima Keuangan.</p>
         {% if can('WAREHOUSE') %}<form method="post" action="{{ url_for('web.send_goods_receipt', gr_no=receipt.gr_no) }}">
-          <button class="btn btn-outline-secondary btn-sm">Kirim ulang GR ke Keuangan</button>
+          <button class="btn btn-outline-warning w-100"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim ulang GR ke Keuangan</button>
         </form>{% endif %}
-        {% endif %}
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-body">
-        <h2 class="h6">Tagihan supplier</h2>
-        {% if po.supplier_invoice_no %}
-        <p class="mb-1">{{ po.supplier_invoice_no }} · {{ po.bill_date }} {{ m.status(po.bill_status) }}</p>
-        <p class="small text-secondary mb-0">Utang ke supplier (termasuk PPN): <span class="num">{{ m.rupiah(po.payable_minor) }}</span></p>
-        {% else %}
-        <p class="small text-secondary">Keuangan mencocokkan PO, GR, dan tagihan (three-way match).</p>
-        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.submit_vendor_bill', po_no=po.po_no) }}">
-          <label class="form-label small mb-1" for="supplier_invoice_no">No. tagihan supplier</label>
-          <input class="form-control mb-2" id="supplier_invoice_no" name="supplier_invoice_no" maxlength="30" placeholder="SI-001" required>
-          <label class="form-label small mb-1" for="bill_date">Tanggal tagihan</label>
-          <input class="form-control mb-3" type="date" id="bill_date" name="bill_date" value="{{ today }}" required>
-          <button class="btn btn-primary" {{ 'disabled' if not receipt.sent_to_finance }}>Kirim tagihan ke Keuangan</button>
-        </form>{% endif %}
-        {% endif %}
       </div>
     </div>
     {% endif %}
-  </section>
+    {% if not po.supplier_invoice_no %}
+    <div class="card">
+      <div class="card-body">
+        <h2>Tagihan supplier</h2>
+        <p class="text-secondary mb-4">Keuangan mencocokkan PO, GR, dan tagihan (three-way match).</p>
+        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.submit_vendor_bill', po_no=po.po_no) }}">
+          <div class="mb-3">
+            <label class="form-label" for="supplier_invoice_no">No. tagihan supplier</label>
+            <input class="form-control" id="supplier_invoice_no" name="supplier_invoice_no" maxlength="30" placeholder="SI-001" required>
+          </div>
+          <div class="mb-4">
+            <label class="form-label" for="bill_date">Tanggal tagihan</label>
+            <input class="form-control" type="date" id="bill_date" name="bill_date" value="{{ today }}" required>
+          </div>
+          <button class="btn btn-primary w-100" {{ 'disabled' if not receipt.sent_to_finance }}>Kirim tagihan ke Keuangan</button>
+        </form>{% else %}<p class="text-secondary mb-0">Tagihan dicatat oleh akun pengadaan.</p>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
 </div>
 {% endblock %}

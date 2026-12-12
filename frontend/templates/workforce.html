@@ -20,126 +20,130 @@
   </select>
 {%- endmacro %}
 
-<div class="row g-4">
+<div class="page-head">
+  <div>
+    <h1>Lembur &amp; SDM</h1>
+    <p>Lembur ditarik HRM per bulan untuk payroll. Permintaan tenaga kerja dikirim ke HRM.</p>
+  </div>
+</div>
+
+<div class="row g-4 g-lg-5">
   <section class="col-lg-7">
-    <h1 class="h5 mb-1">Lembur operasional</h1>
-    <p class="small text-secondary">HRM menarik rekap per bulan lewat <code>GET /v1/operasional/lembur</code> untuk payroll.</p>
+    <div class="section-head"><h2>Lembur operasional</h2></div>
     {% if can('WAREHOUSE') %}
-    <div class="card mb-3">
-      <form method="post" action="{{ url_for('web.add_overtime') }}" class="card-body row g-2 align-items-end">
-        <div class="col-md-5">
-          <label for="ot-employee" class="form-label small">Karyawan</label>
-          {{ employee_field('ot-employee') }}
-        </div>
-        <div class="col-md-4">
-          <label for="ot-date" class="form-label small">Tanggal</label>
-          <input id="ot-date" name="work_date" type="date" class="form-control" value="{{ today.isoformat() }}" required>
-        </div>
-        <div class="col-md-3">
-          <label for="ot-hours" class="form-label small">Jam</label>
-          <input id="ot-hours" name="hours" type="number" step="0.5" min="0.5" max="12" class="form-control" required>
-        </div>
-        <div class="col-md-5">
-          <label for="ot-order" class="form-label small">Pesanan</label>
-          {{ order_field('ot-order') }}
-        </div>
-        <div class="col-md-7">
-          <label for="ot-note" class="form-label small">Catatan</label>
-          <input id="ot-note" name="note" class="form-control" maxlength="255" placeholder="Lembur shift produksi filter oli" required>
-        </div>
-        <div class="col-12"><button class="btn btn-primary">Catat lembur</button></div>
-      </form>
+    <form method="post" action="{{ url_for('web.add_overtime') }}" class="add-form row g-2 align-items-end">
+      <div class="col-12 add-title">Catat lembur</div>
+      <div class="col-md-5">
+        <label for="ot-employee" class="form-label">Karyawan</label>
+        {{ employee_field('ot-employee') }}
+      </div>
+      <div class="col-7 col-md-4">
+        <label for="ot-date" class="form-label">Tanggal</label>
+        <input id="ot-date" name="work_date" type="date" class="form-control" value="{{ today.isoformat() }}" required>
+      </div>
+      <div class="col-5 col-md-3">
+        <label for="ot-hours" class="form-label">Jam</label>
+        <input id="ot-hours" name="hours" type="number" step="0.5" min="0.5" max="12" class="form-control" required>
+      </div>
+      <div class="col-md-5">
+        <label for="ot-order" class="form-label">Pesanan</label>
+        {{ order_field('ot-order') }}
+      </div>
+      <div class="col-md-7">
+        <label for="ot-note" class="form-label">Catatan</label>
+        <input id="ot-note" name="note" class="form-control" maxlength="255" placeholder="Lembur shift produksi filter oli" required>
+      </div>
+      <div class="col-12 mt-3"><button class="btn btn-primary">Catat lembur</button></div>
       {% if employees is none %}
-      <p class="small text-secondary px-3">HRM tidak bisa dihubungi, isi kode karyawan manual.</p>
+      <p class="form-text col-12 mb-0">HRM tidak bisa dihubungi, isi kode karyawan manual.</p>
       {% endif %}
-    </div>
+    </form>
     {% endif %}
-    <div class="card">
-      {% if overtime %}
-      <table class="table mb-0 align-middle">
-        <thead><tr><th>Tanggal</th><th>Karyawan</th><th class="num">Jam</th><th>Catatan</th><th>Ditarik HRM</th></tr></thead>
+    {% if overtime %}
+    <div class="table-wrap">
+      <table class="table table-stack">
+        <thead><tr><th>Karyawan</th><th>Tanggal</th><th class="num">Jam</th><th>Catatan</th><th>Ditarik HRM</th></tr></thead>
         <tbody>
         {% for o in overtime %}
           <tr>
-            <td class="text-nowrap">{{ o.work_date }}</td>
-            <td>{{ o.employee_id }}</td>
-            <td class="num">{{ m.qty(o.hours) }}</td>
-            <td>{{ o.note }}{% if o.order_id %} <span class="text-secondary">· {{ o.order_id }}</span>{% endif %}</td>
-            <td class="small text-secondary">{{ o.pulled_by_hrm_at or '–' }}</td>
+            <td class="c-main">{{ o.employee_id }}</td>
+            <td class="text-nowrap tnum" data-label="Tanggal">{{ o.work_date }}</td>
+            <td class="num c-aside" data-label="Jam">{{ m.qty(o.hours) }} jam</td>
+            <td class="c-full" data-label="Catatan">{{ o.note }}{% if o.order_id %}<span class="sub">{{ o.order_id }}</span>{% endif %}</td>
+            <td class="text-secondary tnum" data-label="Ditarik HRM">{{ o.pulled_by_hrm_at or '–' }}</td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
-      {% else %}
-      <div class="card-body text-secondary">Belum ada lembur tercatat.</div>
-      {% endif %}
     </div>
+    {% else %}
+    {{ m.empty('Belum ada lembur', 'Lembur yang dicatat muncul di sini.') }}
+    {% endif %}
   </section>
 
   <section class="col-lg-5">
-    <h2 class="h5 mb-1">Permintaan tenaga kerja</h2>
-    <p class="small text-secondary">Dikirim ke HRM; HRM yang merekrut dan menetapkan anggarannya.</p>
+    <div class="section-head"><h2>Permintaan tenaga kerja</h2></div>
     {% if can('WAREHOUSE') %}
-    <div class="card mb-3">
-      <form method="post" action="{{ url_for('web.create_manpower_request') }}" class="card-body row g-2">
-        <div class="col-8">
-          <label for="mp-title" class="form-label small">Posisi</label>
-          <input id="mp-title" name="position_title" class="form-control" maxlength="100" value="Operator Produksi Filter" required>
-        </div>
-        <div class="col-4">
-          <label for="mp-count" class="form-label small">Jumlah</label>
-          <input id="mp-count" name="headcount" type="number" min="1" class="form-control" value="1" required>
-        </div>
-        <div class="col-6">
-          <label for="mp-dept" class="form-label small">Departemen</label>
-          <select id="mp-dept" name="department_code" class="form-select">
-            <option value="PRD">Produksi (PRD)</option>
-            <option value="SCM">Gudang (SCM)</option>
-          </select>
-        </div>
-        <div class="col-6">
-          <label for="mp-order" class="form-label small">Pesanan</label>
-          {{ order_field('mp-order') }}
-        </div>
-        <div class="col-12">
-          <label for="mp-reason" class="form-label small">Alasan</label>
-          <input id="mp-reason" name="reason" class="form-control" maxlength="255" placeholder="Pesanan besar, kapasitas operator kurang" required>
-        </div>
-        <div class="col-12"><button class="btn btn-primary">Kirim ke HRM</button></div>
-      </form>
-    </div>
+    <form method="post" action="{{ url_for('web.create_manpower_request') }}" class="add-form row g-2">
+      <div class="col-12 add-title">Minta ke HRM</div>
+      <div class="col-8">
+        <label for="mp-title" class="form-label">Posisi</label>
+        <input id="mp-title" name="position_title" class="form-control" maxlength="100" value="Operator Produksi Filter" required>
+      </div>
+      <div class="col-4">
+        <label for="mp-count" class="form-label">Jumlah</label>
+        <input id="mp-count" name="headcount" type="number" min="1" class="form-control" value="1" required>
+      </div>
+      <div class="col-6">
+        <label for="mp-dept" class="form-label">Departemen</label>
+        <select id="mp-dept" name="department_code" class="form-select">
+          <option value="PRD">Produksi (PRD)</option>
+          <option value="SCM">Gudang (SCM)</option>
+        </select>
+      </div>
+      <div class="col-6">
+        <label for="mp-order" class="form-label">Pesanan</label>
+        {{ order_field('mp-order') }}
+      </div>
+      <div class="col-12">
+        <label for="mp-reason" class="form-label">Alasan</label>
+        <input id="mp-reason" name="reason" class="form-control" maxlength="255" placeholder="Pesanan besar, kapasitas operator kurang" required>
+      </div>
+      <div class="col-12 mt-3"><button class="btn btn-primary">Kirim ke HRM</button></div>
+    </form>
     {% endif %}
-    <div class="card">
-      {% if manpower %}
-      <table class="table mb-0 align-middle">
+    {% if manpower %}
+    <div class="table-wrap">
+      <table class="table table-stack cols-2">
         <thead><tr><th>Posisi</th><th class="num">Jml</th><th>Di HRM</th></tr></thead>
         <tbody>
         {% for r in manpower %}
           <tr>
-            <td>{{ r.position_title }} <span class="text-secondary small">· {{ r.department_code }}{% if r.order_id %} · {{ r.order_id }}{% endif %}</span></td>
-            <td class="num">{{ r.headcount }}</td>
-            <td>
+            <td class="c-main">{{ r.position_title }}<span class="sub">{{ r.department_code }}{% if r.order_id %} · {{ r.order_id }}{% endif %}</span></td>
+            <td class="num c-aside" data-label="Jumlah">{{ r.headcount }} org</td>
+            <td class="c-full">
               {% if r.hrm_request_code %}{{ r.hrm_request_code }}
-                <span class="text-secondary small d-block">{{ r.hrm_finance_budget_status or 'anggaran ?' }} / {{ r.hrm_hiring_status or 'hiring ?' }}</span>
+                <span class="sub">{{ r.hrm_finance_budget_status or 'anggaran ?' }} / {{ r.hrm_hiring_status or 'hiring ?' }}</span>
                 {% if can('WAREHOUSE') %}
-                <form method="post" action="{{ url_for('web.sync_manpower_request', request_id=r.id) }}" class="mt-1">
-                  <button class="btn btn-sm btn-outline-secondary">Sinkron status</button>
+                <form method="post" action="{{ url_for('web.sync_manpower_request', request_id=r.id) }}" class="mt-2">
+                  <button class="btn btn-sm btn-outline-secondary"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Sinkron status</button>
                 </form>
                 {% endif %}
               {% elif can('WAREHOUSE') %}
               <form method="post" action="{{ url_for('web.send_manpower_request', request_id=r.id) }}">
-                <button class="btn btn-sm btn-outline-warning">Kirim ulang</button>
+                <button class="btn btn-sm btn-outline-warning"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim ulang</button>
               </form>
+              {% else %}<span class="text-warn">Belum terkirim</span>
               {% endif %}
             </td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
-      {% else %}
-      <div class="card-body text-secondary">Belum ada permintaan.</div>
-      {% endif %}
     </div>
+    {% else %}
+    {{ m.empty('Belum ada permintaan', 'Permintaan yang dikirim ke HRM muncul di sini.') }}
+    {% endif %}
   </section>
 </div>
 {% endblock %}

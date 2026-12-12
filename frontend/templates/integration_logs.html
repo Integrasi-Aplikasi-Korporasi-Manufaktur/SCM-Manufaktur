@@ -1,26 +1,35 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m %}
 {% block title %}Log integrasi{% endblock %}
 {% block content %}
-<h1 class="h5 mb-3">Log integrasi <span class="text-secondary fw-normal">100 terakhir</span></h1>
-<div class="card">
-  {% if logs %}
-  <table class="table table-sm mb-0 align-middle">
-    <thead><tr><th>Waktu</th><th>Arah</th><th>Modul</th><th>Request</th><th class="num">Status</th></tr></thead>
+<div class="page-head">
+  <div>
+    <h1>Log integrasi</h1>
+    <p>Pertukaran data dengan CRM, HRM, dan Keuangan. 100 terakhir.</p>
+  </div>
+</div>
+
+{% if logs %}
+<div class="table-wrap">
+  <table class="table table-hover table-stack">
+    <thead><tr><th>Request</th><th>Waktu</th><th>Arah</th><th>Modul</th><th class="num">Status</th></tr></thead>
     <tbody>
     {% for l in logs %}
       {% set failed = l.status_code is none or l.status_code >= 400 %}
-      <tr class="{{ 'table-warning' if failed }}">
-        <td class="text-secondary text-nowrap">{{ l.created_at }}</td>
-        <td>{{ 'Masuk' if l.direction == 'IN' else 'Keluar' }}</td>
-        <td>{{ l.partner }}</td>
-        <td><code>{{ l.method }} {{ l.endpoint }}</code></td>
-        <td class="num">{{ l.status_code if l.status_code is not none else 'gagal terhubung' }}</td>
+      <tr {% if failed %}class="is-failed"{% endif %}>
+        <td class="c-main"><code class="req">{{ l.method }} {{ l.endpoint }}</code></td>
+        <td class="text-nowrap text-secondary tnum" data-label="Waktu">{{ l.created_at }}</td>
+        <td data-label="Arah">{{ 'Masuk' if l.direction == 'IN' else 'Keluar' }}</td>
+        <td data-label="Modul">{{ l.partner }}</td>
+        <td class="num c-aside">
+          <span class="status status-{{ 'red' if failed else 'green' }}">{{ l.status_code if l.status_code is not none else 'gagal terhubung' }}</span>
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  {% else %}
-  <div class="card-body text-secondary">Belum ada pertukaran data dengan modul lain.</div>
-  {% endif %}
 </div>
+{% else %}
+{{ m.empty('Belum ada log', 'Belum ada pertukaran data dengan modul lain.') }}
+{% endif %}
 {% endblock %}

@@ -2,23 +2,27 @@
 {% import "_macros.html" as m %}
 {% block title %}{{ pr.pr_no }}{% endblock %}
 {% block content %}
-<div class="d-flex align-items-center gap-2 mb-1">
-  <h1 class="h5 mb-0">{{ pr.pr_no }}</h1> {{ m.status(pr.status) }}
+{{ m.back('web.procurement_list', 'Pengadaan') }}
+<div class="page-head">
+  <div>
+    <div class="d-flex align-items-center gap-2 flex-wrap"><h1>{{ pr.pr_no }}</h1>{{ m.status(pr.status) }}</div>
+    {% if pr.reason %}<p>{{ pr.reason }}</p>{% endif %}
+  </div>
 </div>
-<p class="text-secondary mb-4">{{ pr.reason }}</p>
 
-<div class="row g-4">
+<div class="row g-4 g-lg-5">
   <section class="col-lg-7">
-    <div class="card">
-      <table class="table mb-0 align-middle">
+    <div class="section-head"><h2>Bahan yang dibeli</h2></div>
+    <div class="table-wrap">
+      <table class="table table-stack">
         <thead><tr><th>Bahan</th><th class="num">Jumlah</th><th class="num">Harga satuan</th><th>Supplier</th></tr></thead>
         <tbody>
         {% for i in items %}
           <tr>
-            <td>{{ i.name }} <span class="text-secondary">{{ i.material_id }}</span></td>
-            <td class="num">{{ i.qty }} <span class="text-secondary">{{ i.unit }}</span></td>
-            <td class="num">{{ m.rupiah(i.unit_price_minor) }}</td>
-            <td>{{ i.supplier_id or '–' }}</td>
+            <td class="c-main">{{ i.name }}<span class="sub">{{ i.material_id }}</span></td>
+            <td class="num c-aside" data-label="Jumlah">{{ i.qty }} <span class="text-secondary">{{ i.unit }}</span></td>
+            <td class="num" data-label="Harga satuan">{{ m.rupiah(i.unit_price_minor) }}</td>
+            <td data-label="Supplier">{{ i.supplier_id or '–' }}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -28,12 +32,13 @@
 
   <section class="col-lg-5">
     {% if pr.status == 'DRAFT' and not can('PROCUREMENT') %}
-    <div class="card"><div class="card-body small text-secondary">PR ini menunggu akun pengadaan memilih petugas dan membuat PO.</div></div>
+    <div class="card"><div class="card-body text-secondary">PR ini menunggu akun pengadaan memilih petugas dan membuat PO.</div></div>
     {% elif pr.status == 'DRAFT' %}
     <div class="card mb-3">
       <div class="card-body">
-        <h2 class="h6">1. Petugas pengadaan</h2>
-        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.assign_officer', pr_no=pr.pr_no) }}" class="d-flex gap-2">
+        <h2>1. Petugas pengadaan</h2>
+        <p class="text-secondary mb-3">Dipilih dari staf SCM di HRM.</p>
+        <form method="post" action="{{ url_for('web.assign_officer', pr_no=pr.pr_no) }}" class="d-flex gap-2">
           {% if officers %}
           <select name="employee_code" class="form-select" aria-label="Petugas pengadaan" required>
             {% for e in officers %}
@@ -47,36 +52,33 @@
                  aria-label="Kode karyawan petugas pengadaan" required>
           {% endif %}
           <button class="btn btn-outline-secondary">Simpan</button>
-        </form>{% endif %}
+        </form>
         {% if officers is none %}
-        <p class="small text-secondary mt-2 mb-0">HRM tidak bisa dihubungi, isi kode karyawan manual.</p>
+        <p class="form-text mt-2 mb-0">HRM tidak bisa dihubungi, isi kode karyawan manual.</p>
         {% endif %}
         {% if pr.assigned_officer_id %}
-        <p class="small mt-2 mb-0">Ditugaskan: <strong>{{ pr.assigned_officer_id }}</strong></p>
+        <p class="mt-2 mb-0">Ditugaskan: <strong>{{ pr.assigned_officer_id }}</strong></p>
         {% endif %}
       </div>
     </div>
     <div class="card">
       <div class="card-body">
-        <h2 class="h6">2. Buat PO</h2>
-        <p class="small text-secondary">Satu PO per supplier, langsung dikirim ke Keuangan untuk reservasi anggaran.</p>
-        {% if can('PROCUREMENT') %}<form method="post" action="{{ url_for('web.create_purchase_orders', pr_no=pr.pr_no) }}">
-          <button class="btn btn-primary" {{ 'disabled' if not pr.assigned_officer_id }}>Buat PO &amp; kirim ke Keuangan</button>
-        </form>{% endif %}
+        <h2>2. Buat PO</h2>
+        <p class="text-secondary mb-3">Satu PO per supplier, langsung dikirim ke Keuangan untuk reservasi anggaran.</p>
+        <form method="post" action="{{ url_for('web.create_purchase_orders', pr_no=pr.pr_no) }}">
+          <button class="btn btn-primary w-100" {{ 'disabled' if not pr.assigned_officer_id }}>Buat PO &amp; kirim ke Keuangan</button>
+        </form>
+        {% if not pr.assigned_officer_id %}<p class="form-text mt-2 mb-0">Pilih petugas pengadaan dulu.</p>{% endif %}
       </div>
     </div>
     {% else %}
-    <div class="card">
-      <div class="card-body">
-        <h2 class="h6">Purchase order</h2>
-        <ul class="list-unstyled mb-0">
-          {% for po in pos %}
-          <li class="py-1"><a href="{{ url_for('web.purchase_order', po_no=po.po_no) }}">{{ po.po_no }}</a> {{ m.status(po.status) }}</li>
-          {% endfor %}
-        </ul>
-        <p class="small text-secondary mt-2 mb-0">Petugas: {{ pr.assigned_officer_id }}</p>
-      </div>
-    </div>
+    <div class="section-head"><h2>Purchase order</h2></div>
+    <dl class="dl">
+      {% for po in pos %}
+      <dt><a href="{{ url_for('web.purchase_order', po_no=po.po_no) }}">{{ po.po_no }}</a></dt><dd>{{ m.status(po.status) }}</dd>
+      {% endfor %}
+      <dt>Petugas</dt><dd>{{ pr.assigned_officer_id }}</dd>
+    </dl>
     {% endif %}
   </section>
 </div>

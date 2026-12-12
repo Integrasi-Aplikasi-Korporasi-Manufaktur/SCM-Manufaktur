@@ -3,101 +3,124 @@
 {% block title %}{{ c.complaint_id }}{% endblock %}
 {% block content %}
 {% set role = session.user.role %}
-<p class="small mb-1"><a href="{{ url_for('web.complaint_list') }}">Komplain</a></p>
-<h1 class="h5 mb-1">{{ c.complaint_id }} · pesanan {{ c.order_id }} {{ m.status(c.status) }}</h1>
-<p class="text-secondary small mb-3">Lot {{ c.lot_no or '–' }} · prioritas {{ c.priority or '–' }} · masuk {{ c.created_at }}</p>
-<div class="row g-4">
-  <section class="col-lg-7">
-    <div class="card mb-4"><div class="card-body">{{ c.description }}</div></div>
-
-    <h2 class="h6">Penelusuran lot: bahan yang dipakai pesanan ini</h2>
-    <div class="card">
-      {% if trace %}
-      <table class="table mb-0 align-middle">
-        <thead><tr><th>Bahan</th><th class="num">Dipakai</th><th>Tanggal</th><th>Asal (GR)</th><th>Supplier</th></tr></thead>
-        <tbody>
-        {% for t in trace %}
-          <tr>
-            <td>{{ t.material_id }} <span class="text-secondary">· {{ t.name }}</span></td>
-            <td class="num">{{ m.qty(t.qty) }} <span class="text-secondary">{{ t.unit }}</span></td>
-            <td class="text-nowrap">{{ t.used_on }}</td>
-            <td>{{ t.gr_no or 'stok awal' }}</td>
-            <td>{{ t.supplier_id }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      <div class="card-body text-secondary">Pesanan ini belum diproduksi, jadi belum ada pemakaian bahan.</div>
-      {% endif %}
+{{ m.back('web.complaint_list', 'Komplain') }}
+<div class="page-head">
+  <div>
+    <div class="d-flex align-items-center gap-2 flex-wrap"><h1>{{ c.complaint_id }}</h1>{{ m.status(c.status) }}</div>
+    <div class="meta">
+      <span><svg aria-hidden="true"><use href="#i-file"/></svg>Pesanan {{ c.order_id }}</span>
+      <span>Lot {{ c.lot_no or '–' }}</span>
+      <span>Prioritas {{ c.priority or '–' }}</span>
+      <span><svg aria-hidden="true"><use href="#i-calendar"/></svg>{{ c.created_at }}</span>
     </div>
-  </section>
+  </div>
+</div>
 
-  <section class="col-lg-5">
-    {% if c.status != 'RESOLVED' %}
-    <h2 class="h6">Tindak lanjut</h2>
-    <div class="card mb-3">
-      {% if role in ('WAREHOUSE', 'ADMIN') %}
-      <form method="post" action="{{ url_for('web.update_complaint', complaint_id=c.complaint_id) }}" class="card-body row g-2">
-        <div class="col-6">
-          <label for="c-status" class="form-label small">Status</label>
-          <select id="c-status" name="status" class="form-select">
-            {% for s in statuses[1:] %}<option {{ 'selected' if s == c.status }}>{{ s }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="col-6">
-          <label for="c-decision" class="form-label small">Keputusan</label>
-          <select id="c-decision" name="decision" class="form-select">
-            <option value="">Belum</option>
-            {% for d in decisions %}<option {{ 'selected' if d == c.decision }}>{{ d }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="col-12">
-          <label for="c-supplier" class="form-label small">Supplier penyebab</label>
-          <select id="c-supplier" name="supplier_id" class="form-select">
-            <option value="">Tidak ada / bukan bahan</option>
-            {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if s.id == c.supplier_id }}>{{ s.id }} · {{ s.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="col-12">
-          <label for="c-note" class="form-label small">Catatan untuk CRM</label>
-          <input id="c-note" name="note" class="form-control" maxlength="255" value="{{ c.note or '' }}" placeholder="Media filter dari lot GR-0001 sobek">
-        </div>
-        <div class="col-12"><button class="btn btn-primary">Simpan & kirim ke CRM</button></div>
-      </form>
+<div class="row g-4 g-lg-5">
+  <div class="col-lg-7">
+    <section>
+      <div class="section-head"><h2>Keluhan pelanggan</h2></div>
+      <p class="mt-3 mb-0">{{ c.description }}</p>
+    </section>
+
+    <section class="section">
+      <div class="section-head"><h2>Penelusuran lot<span class="hint">bahan yang dipakai pesanan ini</span></h2></div>
+      {% if trace %}
+      <div class="table-wrap">
+        <table class="table table-stack">
+          <thead><tr><th>Bahan</th><th class="num">Dipakai</th><th>Tanggal</th><th>Asal (GR)</th><th>Supplier</th></tr></thead>
+          <tbody>
+          {% for t in trace %}
+            <tr>
+              <td class="c-main">{{ t.name }}<span class="sub">{{ t.material_id }}</span></td>
+              <td class="num c-aside" data-label="Dipakai">{{ m.qty(t.qty) }} <span class="text-secondary">{{ t.unit }}</span></td>
+              <td class="text-nowrap" data-label="Tanggal">{{ t.used_on }}</td>
+              <td data-label="Asal (GR)">{{ t.gr_no or 'stok awal' }}</td>
+              <td data-label="Supplier">{{ t.supplier_id }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% else %}
-      <div class="card-body small text-secondary">Status komplain diperbarui oleh akun gudang.</div>
+      {{ m.empty('Belum ada pemakaian bahan', 'Pesanan ini belum diproduksi.') }}
       {% endif %}
+    </section>
+  </div>
+
+  <div class="col-lg-5">
+    {% if c.status != 'RESOLVED' %}
+    <div class="card mb-3">
+      <div class="card-body">
+        <h2>Tindak lanjut</h2>
+        {% if role in ('WAREHOUSE', 'ADMIN') %}
+        <p class="text-secondary mb-4">Status dan keputusan dikirim ke CRM.</p>
+        <form method="post" action="{{ url_for('web.update_complaint', complaint_id=c.complaint_id) }}" class="row g-3">
+          <div class="col-6">
+            <label for="c-status" class="form-label">Status</label>
+            <select id="c-status" name="status" class="form-select">
+              {% for s in statuses[1:] %}<option {{ 'selected' if s == c.status }}>{{ s }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-6">
+            <label for="c-decision" class="form-label">Keputusan</label>
+            <select id="c-decision" name="decision" class="form-select">
+              <option value="">Belum</option>
+              {% for d in decisions %}<option {{ 'selected' if d == c.decision }}>{{ d }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12">
+            <label for="c-supplier" class="form-label">Supplier penyebab</label>
+            <select id="c-supplier" name="supplier_id" class="form-select">
+              <option value="">Tidak ada / bukan bahan</option>
+              {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if s.id == c.supplier_id }}>{{ s.id }} · {{ s.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12">
+            <label for="c-note" class="form-label">Catatan untuk CRM</label>
+            <input id="c-note" name="note" class="form-control" maxlength="255" value="{{ c.note or '' }}" placeholder="Media filter dari lot GR-0001 sobek">
+          </div>
+          <div class="col-12 mt-4"><button class="btn btn-primary w-100">Simpan &amp; kirim ke CRM</button></div>
+        </form>
+        {% else %}
+        <p class="text-secondary mb-0">Status komplain diperbarui oleh akun gudang.</p>
+        {% endif %}
+      </div>
     </div>
     {% else %}
-    <h2 class="h6">Hasil</h2>
-    <div class="card mb-3"><div class="card-body">
-      <p class="mb-1"><strong>{{ c.decision }}</strong>{% if c.supplier_id %} · supplier {{ c.supplier_id }} ({{ c.supplier_name }}){% endif %}</p>
-      <p class="mb-0 text-secondary">{{ c.note or 'Tanpa catatan' }}</p>
-    </div></div>
+    <section>
+      <div class="section-head"><h2>Hasil</h2></div>
+      <dl class="dl">
+        <dt>Keputusan</dt><dd class="fw-semibold">{{ c.decision }}</dd>
+        <dt>Supplier</dt><dd>{% if c.supplier_id %}{{ c.supplier_id }} · {{ c.supplier_name }}{% else %}<span class="text-secondary">Bukan dari bahan</span>{% endif %}</dd>
+        <dt>Catatan</dt><dd {{ 'class=text-secondary' if not c.note }}>{{ c.note or 'Tanpa catatan' }}</dd>
+      </dl>
+    </section>
     {% endif %}
 
     {% if c.status != 'RECEIVED' and not c.crm_notified and role in ('WAREHOUSE', 'ADMIN') %}
-    <form method="post" action="{{ url_for('web.notify_crm_complaint', complaint_id=c.complaint_id) }}" class="mb-3">
-      <button class="btn btn-outline-warning">Kirim ulang status ke CRM</button>
+    <form method="post" action="{{ url_for('web.notify_crm_complaint', complaint_id=c.complaint_id) }}" class="mt-3">
+      <button class="btn btn-outline-warning w-100"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim ulang status ke CRM</button>
     </form>
     {% endif %}
 
     {% if c.status == 'RESOLVED' and c.decision != 'DITOLAK' and c.supplier_id %}
-    <h2 class="h6">Debit note ke supplier</h2>
-    <div class="card"><div class="card-body">
-      {% if c.debit_note_no %}
-      <p class="mb-0">{{ c.debit_note_no }} · <span class="num">{{ m.rupiah(c.debit_amount_minor) }}</span> ditagihkan ke {{ c.supplier_id }}</p>
-      {% elif role in ('PROCUREMENT', 'ADMIN') %}
-      <p class="small text-secondary">Keuangan menerbitkan debit note setelah CRM membuat credit note untuk pelanggan.</p>
-      <form method="post" action="{{ url_for('web.request_debit_note', complaint_id=c.complaint_id) }}">
-        <button class="btn btn-primary">Minta debit note ke Keuangan</button>
-      </form>
-      {% else %}
-      <p class="small text-secondary mb-0">Belum ada debit note; diminta oleh akun pengadaan.</p>
-      {% endif %}
-    </div></div>
+    <div class="card mt-4">
+      <div class="card-body">
+        <h2>Debit note ke supplier</h2>
+        {% if c.debit_note_no %}
+        <p class="mb-0 mt-2">{{ c.debit_note_no }} · <span class="tnum fw-semibold">{{ m.rupiah(c.debit_amount_minor) }}</span> ditagihkan ke {{ c.supplier_id }}</p>
+        {% elif role in ('PROCUREMENT', 'ADMIN') %}
+        <p class="text-secondary mb-3">Keuangan menerbitkan debit note setelah CRM membuat credit note untuk pelanggan.</p>
+        <form method="post" action="{{ url_for('web.request_debit_note', complaint_id=c.complaint_id) }}">
+          <button class="btn btn-primary w-100">Minta debit note ke Keuangan</button>
+        </form>
+        {% else %}
+        <p class="text-secondary mb-0">Belum ada debit note; diminta oleh akun pengadaan.</p>
+        {% endif %}
+      </div>
+    </div>
     {% endif %}
-  </section>
+  </div>
 </div>
 {% endblock %}
