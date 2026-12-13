@@ -319,7 +319,7 @@ def _apply_approval(approval_id, kind, reference, decision, result, reason):
             if po["bill_status"] == "PAID":
                 return False
             if approved:  # result posting asli Keuangan: {status, payable_minor, ...} bila ada
-                bill_status = result.get("status") if result.get("status") in ("MATCHED", "UNPAID", "PAID") else "MATCHED"
+                bill_status = result.get("status") if result.get("status") in ("UNPAID", "PAID") else "UNPAID"
                 payable = result.get("payable_minor") if type(result.get("payable_minor")) is int else None
                 cur.execute("UPDATE purchase_orders SET bill_status = %s, payable_minor = COALESCE(%s, payable_minor),"
                             " approval_id = %s WHERE id = %s", (bill_status, payable, approval_id, po["id"]))

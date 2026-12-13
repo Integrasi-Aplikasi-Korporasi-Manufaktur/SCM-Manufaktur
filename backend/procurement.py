@@ -387,10 +387,12 @@ def submit_vendor_bill(po_no, supplier_invoice_no, bill_date):
     if not ok(resp):
         raise FlowError(f"Keuangan menolak tagihan: {error_message(resp)}")
     body = resp.json()
+    bill_status = body.get("status") if body.get("status") in (
+        "MATCHED", "UNPAID", "PAID", "VENDOR_BILL_PENDING_APPROVAL", "VENDOR_BILL_REJECTED") else "MATCHED"
     with transaction() as cur:
         cur.execute("UPDATE purchase_orders SET supplier_invoice_no = %s, bill_date = %s, bill_status = %s,"
                     " payable_minor = %s WHERE id = %s AND supplier_invoice_no IS NULL",
-                    (supplier_invoice_no, bill_date, body.get("status", "MATCHED"), body.get("payable_minor"),
+                    (supplier_invoice_no, bill_date, bill_status, body.get("payable_minor"),
                      po["id"]))
     return body
 
