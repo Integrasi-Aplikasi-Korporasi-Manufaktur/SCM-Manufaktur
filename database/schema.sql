@@ -182,7 +182,7 @@ CREATE TABLE production_costs (
   recorded_on           DATE NOT NULL COMMENT 'tetap sama saat kirim ulang, supaya payload idempotent',
   sent_to_finance_at    TIMESTAMP NULL,
   approval_id         BIGINT NULL COMMENT 'approval_id Keuangan bila biaya produksi menunggu persetujuan',
-  approval_status     VARCHAR(30) NULL COMMENT 'antara lain PRODUCTION_COST_PENDING_APPROVAL / REJECTED dari Keuangan',
+  approval_status     VARCHAR(48) NULL COMMENT 'antara lain PRODUCTION_COST_PENDING_APPROVAL / REJECTED dari Keuangan',
   FOREIGN KEY (production_request_id) REFERENCES production_requests(id)
 );
 
@@ -233,7 +233,7 @@ CREATE TABLE quality_complaints (
   debit_note_no      VARCHAR(30) NULL UNIQUE COMMENT 'dari Keuangan (POST /v1/vendor-debit-notes atau callback)',
   debit_amount_minor BIGINT NULL,
   approval_id         BIGINT NULL COMMENT 'approval_id Keuangan bila debit note menunggu persetujuan',
-  approval_status     VARCHAR(30) NULL COMMENT 'antara lain VENDOR_DEBIT_NOTE_PENDING_APPROVAL / REJECTED dari Keuangan',
+  approval_status     VARCHAR(48) NULL COMMENT 'antara lain VENDOR_DEBIT_NOTE_PENDING_APPROVAL / REJECTED dari Keuangan',
   created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (order_id)    REFERENCES production_requests(order_id),
   FOREIGN KEY (supplier_id) REFERENCES suppliers(id)

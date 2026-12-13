@@ -21,9 +21,9 @@ ADD_COLUMNS = [
     ("manpower_requests", "hrm_hiring_status", "VARCHAR(30) NULL"),
     ("purchase_orders", "approval_id", "BIGINT NULL"),
     ("production_costs", "approval_id", "BIGINT NULL"),
-    ("production_costs", "approval_status", "VARCHAR(30) NULL"),
+    ("production_costs", "approval_status", "VARCHAR(48) NULL"),
     ("quality_complaints", "approval_id", "BIGINT NULL"),
-    ("quality_complaints", "approval_status", "VARCHAR(30) NULL"),
+    ("quality_complaints", "approval_status", "VARCHAR(48) NULL"),
     ("integration_logs", "error", "VARCHAR(255) NULL"),
 ]
 
@@ -34,6 +34,8 @@ EXTRA_SQL = [
     "NOT NULL DEFAULT 'PENDING_BUDGET'",
     "ALTER TABLE purchase_orders MODIFY bill_status "
     "ENUM('MATCHED','UNPAID','PAID','VENDOR_BILL_PENDING_APPROVAL','VENDOR_BILL_REJECTED') NULL",
+    "ALTER TABLE production_costs MODIFY approval_status VARCHAR(48) NULL",
+    "ALTER TABLE quality_complaints MODIFY approval_status VARCHAR(48) NULL",
     """CREATE TABLE IF NOT EXISTS callback_idempotency (
         idempotency_key VARCHAR(255) NOT NULL PRIMARY KEY,
         payload_hash CHAR(64) NOT NULL,
