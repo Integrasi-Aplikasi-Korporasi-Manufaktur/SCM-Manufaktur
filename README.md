@@ -35,10 +35,11 @@ flask --app backend.app run --debug --port 9001
 
 Tes (butuh MySQL jalan; memakai database terpisah `scm_panata_test`): `python -m pytest`
 
-Coba API (kunci dari `API_TOKENS` di `.env`):
+Coba API (minta token dulu; client & secret dari env `SCM_CLIENT_*_SECRET` di `.env`, di-seed via `python database/migrate.py`):
 
 ```powershell
-curl.exe -H "Authorization: Bearer ganti-kunci-crm-ke-scm" http://localhost:9001/v1/scm/products
+curl.exe -H "Content-Type: application/json" -d "{\"client_id\":\"crm_kel7\",\"client_secret\":\"demo\",\"grant_type\":\"client_credentials\"}" http://localhost:9001/oauth/token
+curl.exe -H "Authorization: Bearer <access_token>" http://localhost:9001/v1/scm/products
 ```
 
 Demo antarkelompok: `ngrok http 9001`, bagikan URL-nya ke CRM (`SCM_NGROK_URL`) dan Keuangan (`SCM_BASE_URL`).

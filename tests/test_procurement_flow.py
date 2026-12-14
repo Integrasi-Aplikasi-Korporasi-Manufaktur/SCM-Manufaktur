@@ -13,6 +13,7 @@ import pytest
 
 from backend import complaints, procurement, production, workforce
 from backend.app import create_app
+from backend.oauth import seed_clients
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRM = {"Authorization": "Bearer test-crm"}
@@ -61,9 +62,26 @@ def client(monkeypatch):
     conn.close()
     monkeypatch.setenv("DB_NAME", "scm_panata_test")
     monkeypatch.setenv("SECRET_KEY", "test")
-    monkeypatch.setenv("API_TOKENS", "CRM:test-crm,FINANCE:test-finance,HRM:test-hrm")
-    monkeypatch.setenv("OAUTH_CLIENTS", "HRM:hrm_kel12:rahasia-hrm-ke-scm")
+    client_secrets = {"crm_kel7": "test-crm-secret", "keuangan": "test-finance-secret",
+                      "hrm_kel12": "rahasia-hrm-ke-scm"}
+    monkeypatch.setenv("SCM_CLIENT_CRM_KEL7_SECRET", client_secrets["crm_kel7"])
+    monkeypatch.setenv("SCM_CLIENT_KEUANGAN_SECRET", client_secrets["keuangan"])
+    monkeypatch.setenv("SCM_CLIENT_HRM_KEL12_SECRET", client_secrets["hrm_kel12"])
+    conn = pymysql.connect(**conn_args, database="scm_panata_test")
+    with conn.cursor() as cur:
+        seed_clients(cur)
+    conn.commit()
+    conn.close()
     client = create_app().test_client()
+
+    def bearer(client_id):
+        r = client.post("/oauth/token", json={"client_id": client_id,
+                                              "client_secret": client_secrets[client_id],
+                                              "grant_type": "client_credentials"})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json['access_token']}"}
+
+    globals().update(CRM=bearer("crm_kel7"), FINANCE=bearer("keuangan"), HRM=bearer("hrm_kel12"))
     login(client, "admin")
     return client
 
@@ -220,7 +238,7 @@ def test_anggaran_ditolak_dan_keuangan_mati(client, finance):
 
 def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
     assert client.get("/v1/scm/products", headers={"Authorization": "Bearer salah"}).status_code == 401
-    assert client.get("/v1/scm/products", headers={"X-API-Key": "test-crm"}).status_code == 200
+    assert client.get("/v1/scm/products", headers={"X-API-Key": "test-crm"}).status_code == 401  # jalur lama dicabut
     bad = client.post("/v1/scm/production-requests", headers=CRM, json={
         "order_id": "ORD-8", "requested_date": "2026-12-10", "items": [{"product_id": "XXX-001", "quantity": 1}]})
     assert bad.status_code == 400 and bad.json["error"]["code"] == "PAYLOAD_INVALID"
@@ -297,9 +315,15 @@ def test_lembur_ditarik_hrm_dengan_token_oauth(client, finance):
     assert "paling banyak 12" in r.text
 
     # HRM: minta token dulu (OAUTH_BEARER di repo HRM), lalu tarik rekap
-    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "salah"}).status_code == 401
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "salah",
+                                             "grant_type": "client_credentials"}).status_code == 401
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12",
+                                             "client_secret": "rahasia-hrm-ke-scm"}).status_code == 400  # grant_type wajib
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "rahasia-hrm-ke-scm",
+                                             "grant_type": "password"}).status_code == 400
     token = client.post("/oauth/token", json={"client_id": "hrm_kel12",
-                                              "client_secret": "rahasia-hrm-ke-scm"}).json["access_token"]
+                                              "client_secret": "rahasia-hrm-ke-scm",
+                                              "grant_type": "client_credentials"}).json["access_token"]
     r = client.get("/v1/operasional/lembur?periode=2026-12", headers={"Authorization": f"Bearer {token}"})
     assert r.json == {"periode": "2026-12", "items": [
         {"periode": "2026-12", "kode_karyawan": "EMP-003", "total_jam_lembur": 5.5,

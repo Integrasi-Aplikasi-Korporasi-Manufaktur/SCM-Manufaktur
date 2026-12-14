@@ -5,7 +5,9 @@ Jalankan dengan environment DB_* yang sama dengan backend/db.py:
     python database/migrate.py
 
 Idempotent: kolom yang sudah ada dilewati, jadi aman dijalankan ulang.
-Database baru tidak perlu script ini; schema.sql sudah memuat semua kolom.
+Database baru: jalankan schema.sql lalu script ini sekali untuk membuat tabel OAuth
+dan men-seed client terdaftar (secret dari env SCM_CLIENT_*_SECRET, default "demo";
+hanya hash scrypt yang disimpan).
 """
 import os
 import sys
@@ -42,6 +44,16 @@ EXTRA_SQL = [
         response_status INT NOT NULL,
         response_body TEXT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
+    """CREATE TABLE IF NOT EXISTS oauth_clients (
+        client_id VARCHAR(64) NOT NULL PRIMARY KEY,
+        secret_hash VARCHAR(255) NOT NULL,
+        scopes VARCHAR(255) NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS oauth_tokens (
+        token_hash CHAR(64) NOT NULL PRIMARY KEY,
+        client_id VARCHAR(64) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        INDEX idx_oauth_tokens_client (client_id),
+        FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id))""",
 ]
 
 
@@ -76,6 +88,10 @@ def main() -> int:
             for sql in EXTRA_SQL:
                 cur.execute(sql)
             print("ENUM approval + callback_idempotency dipastikan ada")
+            from backend.oauth import seed_clients
+
+            seed_clients(cur)
+            print("oauth_clients di-seed dari env SCM_CLIENT_*_SECRET (default demo)")
     finally:
         conn.close()
     return 0
