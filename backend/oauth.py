@@ -13,7 +13,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 CLIENTS = [
     ("crm_kel7", "SCM_CLIENT_CRM_KEL7_SECRET", ("read", "write"), "CRM"),
     ("hrm_kel12", "SCM_CLIENT_HRM_KEL12_SECRET", ("read", "lembur:read"), "HRM"),
-    ("keuangan", "SCM_CLIENT_KEUANGAN_SECRET", ("write",), "FINANCE"),
+    ("keuangan", "SCM_CLIENT_KEUANGAN_SECRET", ("read", "write"), "FINANCE"),  # Keuangan juga membaca katalog produk
 ]
 PARTNER_OF = {cid: partner for cid, _, _, partner in CLIENTS}
 TOKEN_TTL = 3600
