@@ -253,6 +253,21 @@ CREATE TABLE integration_logs (
   INDEX (request_id)
 );
 
+-- OAuth client_credentials: client terdaftar (secret hash scrypt, di-seed migrate.py dari env) + token opaque (hash SHA-256)
+CREATE TABLE oauth_clients (
+  client_id   VARCHAR(64) NOT NULL PRIMARY KEY,
+  secret_hash VARCHAR(255) NOT NULL,
+  scopes      VARCHAR(255) NOT NULL COMMENT 'pisah spasi, mis. "read write" / "read lembur:read"'
+);
+
+CREATE TABLE oauth_tokens (
+  token_hash CHAR(64) NOT NULL PRIMARY KEY COMMENT 'SHA-256 token plaintext',
+  client_id  VARCHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  INDEX idx_oauth_tokens_client (client_id),
+  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id)
+);
+
 -- Dedupe callback masuk dari Keuangan (vendor-bills, vendor-debit-notes, approvals):
 -- Idempotency-Key sama + payload sama -> replay respons sukses; payload beda -> 409 IDEMPOTENCY_CONFLICT.
 CREATE TABLE callback_idempotency (

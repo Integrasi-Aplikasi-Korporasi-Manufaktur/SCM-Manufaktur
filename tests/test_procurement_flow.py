@@ -13,6 +13,7 @@ import pytest
 
 from backend import complaints, procurement, production, workforce
 from backend.app import create_app
+from backend.oauth import seed_clients
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRM = {"Authorization": "Bearer test-crm"}
@@ -61,9 +62,26 @@ def client(monkeypatch):
     conn.close()
     monkeypatch.setenv("DB_NAME", "scm_panata_test")
     monkeypatch.setenv("SECRET_KEY", "test")
-    monkeypatch.setenv("API_TOKENS", "CRM:test-crm,FINANCE:test-finance,HRM:test-hrm")
-    monkeypatch.setenv("OAUTH_CLIENTS", "HRM:hrm_kel12:rahasia-hrm-ke-scm")
+    client_secrets = {"crm_kel7": "test-crm-secret", "keuangan": "test-finance-secret",
+                      "hrm_kel12": "rahasia-hrm-ke-scm"}
+    monkeypatch.setenv("SCM_CLIENT_CRM_KEL7_SECRET", client_secrets["crm_kel7"])
+    monkeypatch.setenv("SCM_CLIENT_KEUANGAN_SECRET", client_secrets["keuangan"])
+    monkeypatch.setenv("SCM_CLIENT_HRM_KEL12_SECRET", client_secrets["hrm_kel12"])
+    conn = pymysql.connect(**conn_args, database="scm_panata_test")
+    with conn.cursor() as cur:
+        seed_clients(cur)
+    conn.commit()
+    conn.close()
     client = create_app().test_client()
+
+    def bearer(client_id):
+        r = client.post("/oauth/token", json={"client_id": client_id,
+                                              "client_secret": client_secrets[client_id],
+                                              "grant_type": "client_credentials"})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json['access_token']}"}
+
+    globals().update(CRM=bearer("crm_kel7"), FINANCE=bearer("keuangan"), HRM=bearer("hrm_kel12"))
     login(client, "admin")
     return client
 
