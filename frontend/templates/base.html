@@ -69,6 +69,22 @@
   document.querySelector('[data-menu-open]').onclick = () => app.classList.add('menu-open');
   document.querySelector('[data-menu-close]').onclick = () => app.classList.remove('menu-open');
   addEventListener('keydown', e => { if (e.key === 'Escape') app.classList.remove('menu-open'); });
+
+  // Push dari server (SSE): CRM/HRM/Keuangan mengubah data -> muat ulang. Form yang sedang diisi tidak ditimpa.
+  let dirty = false, told = false;
+  addEventListener('input', () => { dirty = true; });
+  new EventSource('{{ url_for("web.event_stream") }}').onmessage = e => {
+    if (!dirty) return location.reload();
+    if (told) return;
+    told = true;
+    const { partner } = JSON.parse(e.data);
+    const n = document.createElement('div');
+    n.className = 'notice notice-warning';
+    n.setAttribute('role', 'status');
+    n.innerHTML = '<svg aria-hidden="true"><use href="#i-alert"/></svg><span></span>';
+    n.querySelector('span').textContent = `Data baru dari ${partner}. Simpan isian Anda, lalu muat ulang halaman.`;
+    document.querySelector('.panel-inner').prepend(n);
+  };
 </script>
 {% else %}
 <main class="auth">

@@ -2,10 +2,10 @@
 from datetime import date, datetime
 from functools import wraps
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
-from backend import complaints, master_data, procurement, production, workforce
+from backend import complaints, events, master_data, procurement, production, workforce
 from backend.db import fetch_all, fetch_one, get_db
 from backend.procurement import FlowError
 
@@ -74,6 +74,13 @@ def login():
         flash("Username atau password salah", "danger")
     # shortcut: daftar akun di halaman login memudahkan demo; kembalikan ke input teks sebelum dipakai sungguhan
     return render_template("login.html", users=fetch_all("SELECT username, role FROM users ORDER BY id"))
+
+
+@bp.get("/events")
+def event_stream():
+    """SSE: browser petugas menerima tanda saat CRM/HRM/Keuangan mengubah data lewat API."""
+    return Response(events.stream(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @bp.post("/logout")

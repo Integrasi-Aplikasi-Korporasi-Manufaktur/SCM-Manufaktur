@@ -14,6 +14,7 @@ import pymysql
 from flask import Blueprint, g, jsonify, request
 
 from backend import complaints, procurement, workforce
+from backend import events
 from backend.db import fetch_all, fetch_one, log_integration, transaction
 from backend.oauth import PARTNER_OF, TOKEN_TTL, new_token, token_hash, verify_client
 from backend.procurement import allocate, lock_needs
@@ -57,6 +58,8 @@ def log_inbound(resp):
     log_integration(g.request_id, "IN", g.get("partner") or "UNKNOWN", request.method,
                     request.full_path.rstrip("?"), request.get_data(as_text=True) or None,
                     resp.status_code)
+    if request.method != "GET" and 200 <= resp.status_code < 300:  # data berubah: halaman SCM yang terbuka memuat ulang
+        events.publish({"partner": g.get("partner") or "UNKNOWN", "method": request.method, "path": request.path})
     return resp
 
 

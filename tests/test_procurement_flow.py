@@ -510,3 +510,19 @@ def test_pr_restock_tanpa_pesanan(client, finance):
     for page in ("/", "/procurement", "/master-data", "/purchase-requests/PR-0001"):
         assert client.get(page).status_code == 200, page
     assert "Buat PR restock" not in client.get("/").text  # kembali ke minimum: tidak ada lagi
+
+
+def test_api_partner_mendorong_event_ke_browser(client, finance):
+    from backend import events
+    stream = events.stream(heartbeat=0.01)
+    assert next(stream).startswith("retry:")  # berlangganan
+    client.get("/v1/scm/products", headers=CRM)  # baca saja: tidak ada event
+    assert next(stream) == ": ping\n\n"
+    client.post("/v1/scm/production-requests", headers=CRM, json={
+        "order_id": "ORD-SSE", "requested_date": "2026-12-10", "items": [{"product_id": "OIL-001", "quantity": 1}]})
+    assert '"path": "/v1/scm/production-requests"' in next(stream)
+    stream.close()
+    assert not events._subscribers  # tab ditutup -> berhenti berlangganan
+    r = client.get("/events")
+    assert r.mimetype == "text/event-stream"
+    r.close()
