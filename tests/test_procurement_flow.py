@@ -376,7 +376,7 @@ def test_login_dan_hak_akses(client, finance):
     assert anon.get("/").status_code == 302
 
 
-def test_manajer_mengoperasikan_lembur_saja(client, finance):
+def test_manajer_lembur_dan_komplain(client, finance):
     manajer = client.application.test_client()
     assert 'value="manajer"' in manajer.get("/login").text  # dropdown akun
     login(manajer, "manajer")
@@ -387,6 +387,13 @@ def test_manajer_mengoperasikan_lembur_saja(client, finance):
     order(client)  # selain Lembur & SDM, manajer hanya memantau
     r = manajer.post("/orders/ORD-001/purchase-request", follow_redirects=True)
     assert "tidak boleh" in r.text and db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 0
+
+    # komplain: manajer punya hak yang sama dengan admin
+    assert client.post("/v1/scm/quality-complaints", headers=CRM, json={
+        "complaint_id": "CMP-M1", "order_id": "ORD-001", "lot_no": "LOT-1",
+        "description": "Seal bocor", "priority": "HIGH"}).status_code == 201
+    manajer.post("/complaints/CMP-M1/status", data={"status": "INVESTIGATING"})
+    assert db("SELECT status FROM quality_complaints WHERE complaint_id = 'CMP-M1'")["status"] == "INVESTIGATING"
 
 
 def test_komplain_telusur_lot_dan_debit_note(client, finance):

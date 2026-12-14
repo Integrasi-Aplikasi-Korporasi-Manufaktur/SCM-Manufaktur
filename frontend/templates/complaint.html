@@ -53,7 +53,7 @@
     <div class="card mb-3">
       <div class="card-body">
         <h2>Tindak lanjut</h2>
-        {% if role in ('WAREHOUSE', 'ADMIN') %}
+        {% if role in ('WAREHOUSE', 'MANAGER', 'ADMIN') %}
         <p class="text-secondary mb-4">Status dan keputusan dikirim ke CRM.</p>
         <form method="post" action="{{ url_for('web.update_complaint', complaint_id=c.complaint_id) }}" class="row g-3">
           <div class="col-6">
@@ -98,7 +98,7 @@
     </section>
     {% endif %}
 
-    {% if c.status != 'RECEIVED' and not c.crm_notified and role in ('WAREHOUSE', 'ADMIN') %}
+    {% if c.status != 'RECEIVED' and not c.crm_notified and role in ('WAREHOUSE', 'MANAGER', 'ADMIN') %}
     <form method="post" action="{{ url_for('web.notify_crm_complaint', complaint_id=c.complaint_id) }}" class="mt-3">
       <button class="btn btn-outline-warning w-100"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim ulang status ke CRM</button>
     </form>
@@ -110,7 +110,7 @@
         <h2>Debit note ke supplier</h2>
         {% if c.debit_note_no %}
         <p class="mb-0 mt-2">{{ c.debit_note_no }} · <span class="tnum fw-semibold">{{ m.rupiah(c.debit_amount_minor) }}</span> ditagihkan ke {{ c.supplier_id }}</p>
-        {% elif role in ('PROCUREMENT', 'ADMIN') %}
+        {% elif role in ('PROCUREMENT', 'MANAGER', 'ADMIN') %}
         <p class="text-secondary mb-3">Keuangan menerbitkan debit note setelah CRM membuat credit note untuk pelanggan.</p>
         <form method="post" action="{{ url_for('web.request_debit_note', complaint_id=c.complaint_id) }}">
           <button class="btn btn-primary w-100">Minta debit note ke Keuangan</button>

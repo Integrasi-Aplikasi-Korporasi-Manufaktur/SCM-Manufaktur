@@ -447,7 +447,7 @@ def complaint_detail(complaint_id):
 
 
 @bp.post("/complaints/<complaint_id>/status")
-@roles("WAREHOUSE")
+@roles("WAREHOUSE", "MANAGER")
 def update_complaint(complaint_id):
     f = request.form
     result = _run(complaints.update, complaint_id, f.get("status"), f.get("decision"), f.get("note"),
@@ -458,7 +458,7 @@ def update_complaint(complaint_id):
 
 
 @bp.post("/complaints/<complaint_id>/notify-crm")
-@roles("WAREHOUSE")
+@roles("WAREHOUSE", "MANAGER")
 def notify_crm_complaint(complaint_id):
     result = _run(complaints.notify_crm, complaint_id)
     if result:
@@ -467,7 +467,7 @@ def notify_crm_complaint(complaint_id):
 
 
 @bp.post("/complaints/<complaint_id>/debit-note")
-@roles("PROCUREMENT")
+@roles("PROCUREMENT", "MANAGER")
 def request_debit_note(complaint_id):
     result = _run(complaints.request_debit_note, complaint_id)
     if result:
