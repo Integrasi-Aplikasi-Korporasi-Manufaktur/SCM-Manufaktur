@@ -238,7 +238,7 @@ def test_anggaran_ditolak_dan_keuangan_mati(client, finance):
 
 def test_api_menolak_token_salah_dan_pesanan_multi_produk(client, finance):
     assert client.get("/v1/scm/products", headers={"Authorization": "Bearer salah"}).status_code == 401
-    assert client.get("/v1/scm/products", headers={"X-API-Key": "test-crm"}).status_code == 200
+    assert client.get("/v1/scm/products", headers={"X-API-Key": "test-crm"}).status_code == 401  # jalur lama dicabut
     bad = client.post("/v1/scm/production-requests", headers=CRM, json={
         "order_id": "ORD-8", "requested_date": "2026-12-10", "items": [{"product_id": "XXX-001", "quantity": 1}]})
     assert bad.status_code == 400 and bad.json["error"]["code"] == "PAYLOAD_INVALID"
@@ -315,9 +315,15 @@ def test_lembur_ditarik_hrm_dengan_token_oauth(client, finance):
     assert "paling banyak 12" in r.text
 
     # HRM: minta token dulu (OAUTH_BEARER di repo HRM), lalu tarik rekap
-    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "salah"}).status_code == 401
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "salah",
+                                             "grant_type": "client_credentials"}).status_code == 401
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12",
+                                             "client_secret": "rahasia-hrm-ke-scm"}).status_code == 400  # grant_type wajib
+    assert client.post("/oauth/token", json={"client_id": "hrm_kel12", "client_secret": "rahasia-hrm-ke-scm",
+                                             "grant_type": "password"}).status_code == 400
     token = client.post("/oauth/token", json={"client_id": "hrm_kel12",
-                                              "client_secret": "rahasia-hrm-ke-scm"}).json["access_token"]
+                                              "client_secret": "rahasia-hrm-ke-scm",
+                                              "grant_type": "client_credentials"}).json["access_token"]
     r = client.get("/v1/operasional/lembur?periode=2026-12", headers={"Authorization": f"Bearer {token}"})
     assert r.json == {"periode": "2026-12", "items": [
         {"periode": "2026-12", "kode_karyawan": "EMP-003", "total_jam_lembur": 5.5,

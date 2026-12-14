@@ -4,8 +4,6 @@
 /api/v1/external/... dipanggil Keuangan untuk callback (path ditetapkan di proposal-divisi/API-CONTRACT.md)
 /v1/operasional/...  dipanggil HRM (rekap lembur), setelah minta token di /oauth/token
 """
-import hmac
-import os
 import hashlib
 import json
 import re
@@ -30,17 +28,6 @@ def error(status, code, message):
     return jsonify({"error": {"code": code, "message": message, "request_id": g.get("request_id")}}), status
 
 
-def _api_tokens():
-    # API_TOKENS="CRM:kunci-crm,FINANCE:kunci-keuangan" -> {"CRM": "kunci-crm", ...}
-    pairs = (pair.strip().partition(":") for pair in os.getenv("API_TOKENS", "").split(","))
-    return {partner: key for partner, _, key in pairs if key}
-
-
-def _partner_for(token):
-    """Token menentukan siapa pemanggilnya."""
-    return next((p for p, key in _api_tokens().items() if hmac.compare_digest(token, key)), None)
-
-
 def _lookup_token(token):
     """Baris client pemilik token (hash SHA-256 + belum expired), atau None."""
     try:
@@ -49,22 +36,17 @@ def _lookup_token(token):
             " ON c.client_id = t.client_id WHERE t.token_hash = %s AND t.expires_at > NOW()",
             (token_hash(token),))
     except Exception:
-        return None  # tabel OAuth belum dimigrasi: commit1 jatuh ke jalur lama, sesudahnya 401
+        return None  # fail-closed: tanpa tabel token tidak ada yang lolos
 
 
 def authenticate():
     g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-    token = (request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-             or request.headers.get("X-API-Key", "").strip())  # CRM bisa memakai salah satunya
+    token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     row = _lookup_token(token) if token else None
-    if row:  # token OAuth: partner & scope dari client penerbit token
-        g.partner = PARTNER_OF.get(row["client_id"], row["client_id"])
-        g.scopes = row["scopes"].split()
-    else:  # jalur lama (commit 1 dual-accept): kunci statis env, semua scope
-        g.partner = _partner_for(token) if token else None
-        g.scopes = ["read", "write", "lembur:read"] if g.partner else []
-    if g.partner is None:
-        return error(401, "UNAUTHORIZED", "Bearer token / X-API-Key tidak valid")
+    if row is None:
+        return error(401, "UNAUTHORIZED", "Bearer token tidak valid")
+    g.partner = PARTNER_OF.get(row["client_id"], row["client_id"])
+    g.scopes = row["scopes"].split()
     required = "read" if request.method == "GET" else "write"
     if required not in g.scopes:
         return error(403, "FORBIDDEN", f"Token kekurangan scope {required}")
@@ -421,14 +403,10 @@ def approval_callback(approval_id):
 
 @public.post("/oauth/token")
 def oauth_token():
-    """Client credentials -> token opaque (hash SHA-256 tersimpan, exp 3600).
-
-    Commit 1: grant_type kosong masih ditoleransi, nilai lain -> 400; commit 2 mewajibkannya.
-    """
+    """Client credentials -> token opaque (hash SHA-256 tersimpan, exp 3600)."""
     g.request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     body = request.get_json(silent=True) or request.form
-    grant_type = str(body.get("grant_type", ""))
-    if grant_type and grant_type != "client_credentials":
+    if str(body.get("grant_type", "")) != "client_credentials":
         return error(400, "INVALID_GRANT", "grant_type wajib client_credentials")
     client_id, secret = str(body.get("client_id", "")), str(body.get("client_secret", ""))
     row = fetch_one("SELECT secret_hash, scopes FROM oauth_clients WHERE client_id = %s", (client_id,))
