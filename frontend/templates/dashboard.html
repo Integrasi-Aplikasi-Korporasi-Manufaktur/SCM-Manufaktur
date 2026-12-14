@@ -65,12 +65,13 @@
   {% if orders %}
   <div class="table-wrap">
     <table class="table table-hover table-stack cols-2">
-      <thead><tr><th>Order</th><th>Produk × qty</th><th>Status</th><th class="text-end">Tindakan</th></tr></thead>
+      <thead><tr><th>Order</th><th>Produk × qty</th><th class="num">Biaya produksi</th><th>Status</th><th class="text-end">Tindakan</th></tr></thead>
       <tbody>
       {% for o in orders %}
         <tr>
           <td class="text-nowrap c-main">{{ o.order_id }}{% if o.requested_date %}<span class="sub{{ ' text-warn' if o.is_late }}">diminta {{ o.requested_date }}{{ ' · terlambat' if o.is_late }}</span>{% endif %}</td>
           <td class="tnum c-full">{{ m.items(o.products) }}</td>
+          <td class="num" data-label="Biaya produksi">{% if o.cost_minor is not none %}<span class="fw-semibold">{{ m.rupiah(o.cost_minor) }}</span><span class="sub{{ ' text-warn' if o.cost_approval == 'REJECTED' }}">{{ {'PRODUCTION_COST_PENDING_APPROVAL': 'menunggu Keuangan', 'APPROVED': 'disetujui Keuangan', 'REJECTED': 'ditolak Keuangan'}.get(o.cost_approval) or ('tercatat di Keuangan' if o.cost_sent_at else 'belum dikirim') }}</span>{% else %}<span class="sub">—</span>{% endif %}</td>
           <td class="c-aside">{{ m.status(o.status) }}</td>
           <td class="c-full"><div class="row-actions">
             {% if o.status in ('MATERIAL_READY', 'PRODUCED', 'SHIPPED') and not o.crm_notified and can('WAREHOUSE') %}

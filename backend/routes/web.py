@@ -94,7 +94,8 @@ def dashboard():
     orders = fetch_all(
         "SELECT o.order_id, o.requested_date,"
         " (SELECT GROUP_CONCAT(CONCAT(i.product_id, ' × ', i.quantity) ORDER BY i.product_id SEPARATOR ', ')"
-        "   FROM production_request_items i WHERE i.production_request_id = o.id) AS products, o.status, o.shipment_no, o.crm_notified,"
+        "   FROM production_request_items i WHERE i.production_request_id = o.id) AS products, o.status,"
+        " c.amount_minor AS cost_minor, c.sent_to_finance_at AS cost_sent_at, c.approval_status AS cost_approval, o.shipment_no, o.crm_notified,"
         " (SELECT pr.pr_no FROM purchase_requests pr WHERE pr.production_request_id = o.id LIMIT 1) AS pr_no,"
         " c.id IS NOT NULL AND c.sent_to_finance_at IS NULL AS cost_unsent,"
         " o.status <> 'SHIPPED' AND o.requested_date < CURDATE() AS is_late"
