@@ -32,7 +32,7 @@ def _flash_partner(label, sent_ok, message):
 @bp.app_context_processor
 def role_helpers():
     # tombol yang tidak boleh dipakai role ini tidak ditampilkan; @roles tetap menjaga di server
-    return {"can": lambda role: session.get("user", {}).get("role") in (role, "ADMIN")}
+    return {"can": lambda *allowed: session.get("user", {}).get("role") in (*allowed, "ADMIN")}
 
 
 def _actor():
@@ -72,7 +72,8 @@ def login():
             safe = target.startswith("/") and not target.startswith("//") and "\\" not in target
             return redirect(target if safe else url_for("web.dashboard"))
         flash("Username atau password salah", "danger")
-    return render_template("login.html")
+    # shortcut: daftar akun di halaman login memudahkan demo; kembalikan ke input teks sebelum dipakai sungguhan
+    return render_template("login.html", users=fetch_all("SELECT username, role FROM users ORDER BY id"))
 
 
 @bp.post("/logout")
@@ -377,7 +378,7 @@ def workforce_page():
 
 
 @bp.post("/workforce/overtime")
-@roles("WAREHOUSE")
+@roles("WAREHOUSE", "MANAGER")
 def add_overtime():
     try:
         work_date = date.fromisoformat(request.form.get("work_date", ""))
@@ -392,7 +393,7 @@ def add_overtime():
 
 
 @bp.post("/workforce/manpower")
-@roles("WAREHOUSE")
+@roles("WAREHOUSE", "MANAGER")
 def create_manpower_request():
     try:
         headcount = int(request.form.get("headcount", ""))
@@ -408,7 +409,7 @@ def create_manpower_request():
 
 
 @bp.post("/workforce/manpower/<int:request_id>/send")
-@roles("WAREHOUSE")
+@roles("WAREHOUSE", "MANAGER")
 def send_manpower_request(request_id):
     result = _run(workforce.send_manpower_request, request_id)
     if result:
@@ -417,7 +418,7 @@ def send_manpower_request(request_id):
 
 
 @bp.post("/workforce/manpower/" "\x3cint:request_id\x3e/sync")
-@roles("WAREHOUSE")
+@roles("WAREHOUSE", "MANAGER")
 def sync_manpower_request(request_id):
     result = _run(workforce.sync_manpower_request, request_id)
     if result:

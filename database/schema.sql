@@ -12,7 +12,7 @@ CREATE TABLE users (
   id            INT AUTO_INCREMENT PRIMARY KEY,
   username      VARCHAR(50)  NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
-  role          ENUM('ADMIN','PROCUREMENT','WAREHOUSE') NOT NULL,
+  role          ENUM('ADMIN','PROCUREMENT','WAREHOUSE','MANAGER') NOT NULL,
   employee_id   VARCHAR(20)  NULL COMMENT 'ID karyawan dari HRM'
 );
 

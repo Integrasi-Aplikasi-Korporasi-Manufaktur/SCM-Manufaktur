@@ -376,6 +376,19 @@ def test_login_dan_hak_akses(client, finance):
     assert anon.get("/").status_code == 302
 
 
+def test_manajer_mengoperasikan_lembur_saja(client, finance):
+    manajer = client.application.test_client()
+    assert 'value="manajer"' in manajer.get("/login").text  # dropdown akun
+    login(manajer, "manajer")
+    assert "Catat lembur" in manajer.get("/workforce").text
+    manajer.post("/workforce/overtime", data={"employee_code": "EMP-004", "work_date": "2026-12-01",
+                                             "hours": "2", "note": "Lembur demo"})
+    assert db("SELECT COUNT(*) AS n FROM overtime_logs")["n"] == 1
+    order(client)  # selain Lembur & SDM, manajer hanya memantau
+    r = manajer.post("/orders/ORD-001/purchase-request", follow_redirects=True)
+    assert "tidak boleh" in r.text and db("SELECT COUNT(*) AS n FROM purchase_requests")["n"] == 0
+
+
 def test_komplain_telusur_lot_dan_debit_note(client, finance):
     order(client, "ORD-5", "AIR-001", 10)
     client.post("/orders/ORD-5/produced")

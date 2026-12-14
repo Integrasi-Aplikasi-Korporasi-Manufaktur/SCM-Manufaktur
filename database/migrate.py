@@ -54,6 +54,11 @@ EXTRA_SQL = [
         expires_at DATETIME NOT NULL,
         INDEX idx_oauth_tokens_client (client_id),
         FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id))""",
+    "ALTER TABLE users MODIFY role ENUM('ADMIN','PROCUREMENT','WAREHOUSE','MANAGER') NOT NULL",
+    # akun manajer demo, password panata123 (hash sama dengan seed.sql)
+    "INSERT IGNORE INTO users (username, password_hash, role, employee_id) VALUES ('manajer', "
+    "'scrypt:32768:8:1$rY04WNX3gEf0b1ok$cc6989a870a30805e24838db998388113bb440cbcbdf3736cfe8cf0fad1eb018444574ad2e9d57c2b28b83df1b8584e717f7c3735d032d5247bb2fafea528edc', "
+    "'MANAGER', NULL)",
 ]
 
 

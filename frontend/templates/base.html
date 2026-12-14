@@ -33,7 +33,7 @@
 {# detail pages light up their list page in the sidebar #}
 {% set section = {'web.purchase_request': 'web.procurement_list', 'web.purchase_order': 'web.procurement_list',
                   'web.complaint_detail': 'web.complaint_list'}.get(request.endpoint, request.endpoint) %}
-{% set role_label = {'ADMIN': 'semua akses', 'PROCUREMENT': 'pengadaan', 'WAREHOUSE': 'gudang'} %}
+{% set role_label = {'ADMIN': 'semua akses', 'PROCUREMENT': 'pengadaan', 'WAREHOUSE': 'gudang', 'MANAGER': 'pantau, lembur & SDM'} %}
 {% macro nav_link(endpoint, label, icon) -%}
   <a class="side-link {{ 'active' if section == endpoint }}" href="{{ url_for(endpoint) }}" {{ 'aria-current=page' if section == endpoint }}><svg aria-hidden="true"><use href="#{{ icon }}"/></svg>{{ label }}</a>
 {%- endmacro %}

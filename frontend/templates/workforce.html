@@ -29,7 +29,7 @@
 <div class="row g-4 g-lg-5">
   <section class="col-lg-7">
     <div class="section-head"><h2>Lembur operasional</h2></div>
-    {% if can('WAREHOUSE') %}
+    {% if can('WAREHOUSE', 'MANAGER') %}
     <form method="post" action="{{ url_for('web.add_overtime') }}" class="add-form row g-2 align-items-end">
       <div class="col-12 add-title">Catat lembur</div>
       <div class="col-md-5">
@@ -82,7 +82,7 @@
 
   <section class="col-lg-5">
     <div class="section-head"><h2>Permintaan tenaga kerja</h2></div>
-    {% if can('WAREHOUSE') %}
+    {% if can('WAREHOUSE', 'MANAGER') %}
     <form method="post" action="{{ url_for('web.create_manpower_request') }}" class="add-form row g-2">
       <div class="col-12 add-title">Minta ke HRM</div>
       <div class="col-8">
@@ -123,12 +123,12 @@
             <td class="c-full">
               {% if r.hrm_request_code %}{{ r.hrm_request_code }}
                 <span class="sub">{{ r.hrm_finance_budget_status or 'anggaran ?' }} / {{ r.hrm_hiring_status or 'hiring ?' }}</span>
-                {% if can('WAREHOUSE') %}
+                {% if can('WAREHOUSE', 'MANAGER') %}
                 <form method="post" action="{{ url_for('web.sync_manpower_request', request_id=r.id) }}" class="mt-2">
                   <button class="btn btn-sm btn-outline-secondary"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Sinkron status</button>
                 </form>
                 {% endif %}
-              {% elif can('WAREHOUSE') %}
+              {% elif can('WAREHOUSE', 'MANAGER') %}
               <form method="post" action="{{ url_for('web.send_manpower_request', request_id=r.id) }}">
                 <button class="btn btn-sm btn-outline-warning"><svg aria-hidden="true"><use href="#i-refresh"/></svg>Kirim ulang</button>
               </form>

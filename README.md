@@ -27,7 +27,8 @@ Database lama yang dibuat sebelum kolom sinkron status manpower
 
 Jalankan di port 9001 (port bawaan `SCM_BASE_URL` di repo Keuangan), buka http://localhost:9001.
 Akun demo (password `panata123`, dari `database/seed.sql`): `admin` (semua), `pengadaan` (PR, PO, tagihan),
-`gudang` (terima barang, produksi, kirim, lembur, SDM).
+`gudang` (terima barang, produksi, kirim, lembur, SDM), `manajer` (memantau semua halaman, mengoperasikan Lembur & SDM).
+Database lama: jalankan `python database/migrate.py` untuk menambah akun `manajer`.
 
 ```powershell
 flask --app backend.app run --debug --port 9001

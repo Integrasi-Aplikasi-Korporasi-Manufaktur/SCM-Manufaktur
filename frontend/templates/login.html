@@ -5,8 +5,10 @@
   <h1 class="h5 fw-semibold mb-1">Masuk ke SCM</h1>
   <p class="text-secondary mb-4">Pengadaan, gudang, dan produksi.</p>
   <div class="mb-3">
-    <label for="username" class="form-label">Username</label>
-    <input id="username" name="username" class="form-control" autocomplete="username" required autofocus>
+    <label for="username" class="form-label">Akun</label>
+    <select id="username" name="username" class="form-select" required autofocus>
+      {% for u in users %}<option value="{{ u.username }}" {{ 'selected' if u.username == request.form.get('username') }}>{{ u.username }}</option>{% endfor %}
+    </select>
   </div>
   <div class="mb-4">
     <label for="password" class="form-label">Password</label>
