@@ -222,8 +222,9 @@ def _po(po_no, lock=False, cur=None):
 
 
 def _po_items(po_id):
-    return fetch_all("SELECT material_id AS item_code, qty, unit_price_minor FROM purchase_order_details"
-                     " WHERE po_id = %s ORDER BY material_id", (po_id,))
+    return fetch_all("SELECT d.material_id AS item_code, m.name AS item_name, d.qty, d.unit_price_minor"
+                     " FROM purchase_order_details d JOIN raw_materials m ON m.id = d.material_id"
+                     " WHERE d.po_id = %s ORDER BY d.material_id", (po_id,))
 
 
 def remaining_budget(cost_center=None, period=None):
@@ -334,8 +335,9 @@ def receive_goods(po_no, quantities, received_at, employee_id=None):
 
 def _gr_items(gr_id):
     return fetch_all(
-        "SELECT g.material_id AS item_code, g.qty_received AS qty, d.unit_price_minor"
+        "SELECT g.material_id AS item_code, m.name AS item_name, g.qty_received AS qty, d.unit_price_minor"
         " FROM goods_receipt_details g JOIN goods_receipts r ON r.id = g.gr_id"
+        " JOIN raw_materials m ON m.id = g.material_id"
         " JOIN purchase_order_details d ON d.po_id = r.po_id AND d.material_id = g.material_id"
         " WHERE g.gr_id = %s ORDER BY g.material_id", (gr_id,))
 

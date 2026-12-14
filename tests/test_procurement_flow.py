@@ -178,7 +178,8 @@ def test_alur_pengadaan_lengkap(client, finance):
     assert po["status"] == "ORDERED" and po["supplier_id"] == "SUP-001" and po["assigned_officer_id"] == "EMP-003"
     _, path, payload, key = next(c for c in finance["calls"] if c[1] == "/v1/purchase-orders")
     assert key == "purchase-order:PO-0001" and payload["currency"] == "IDR"
-    assert payload["items"] == [{"item_code": "MAT-001", "qty": 60, "unit_price_minor": 12000}]
+    assert payload["items"] == [{"item_code": "MAT-001", "item_name": "Media filter selulosa", "qty": 60,
+                                 "unit_price_minor": 12000}]
     assert any(c[0] == "FINANCE" and c[1].startswith("/v1/budgets/CC-200/remaining") and "period=" in c[1]
                for c in finance["calls"])  # sisa anggaran dibaca sebelum PO dikirim
     assert "sisa anggaran CC-200" in po["finance_note"] and "total PO 720000 minor" in po["finance_note"]
